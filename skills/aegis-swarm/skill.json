@@ -1,7 +1,7 @@
 {
   "name": "aegis-swarm",
   "description": "Parallel multi-agent orchestration for OpenCode: a planner splits a task, role-specific workers run it concurrently, one report comes back.",
-  "version": "2.0.0",
+  "version": "0.1",
   "activation": "when the user wants a task split into parallel subtasks, several roles working at once, or a swarm run reported back",
   "tags": ["opencode", "swarm", "multi-agent", "parallel", "orchestration"]
 }

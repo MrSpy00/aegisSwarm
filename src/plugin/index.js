@@ -22,11 +22,18 @@ function makeDriver(ctx) {
 
   return {
     async defaultModel() {
-      // The default model is whatever the location resolves to; ask the API once.
+      // `model.list()[0]` is just the first model alphabetically, not the user's
+      // default. `model.default()` is the selection the location resolves to.
       try {
-        const result = await ctx.model.list();
-        const preferred = result?.data?.[0] ?? result?.[0];
-        if (preferred) return { providerID: preferred.providerID, id: preferred.modelID ?? preferred.id };
+        const result = await ctx.model.default();
+        const model = result?.data ?? result;
+        if (model?.providerID) {
+          return {
+            providerID: model.providerID,
+            id: model.modelID ?? model.id,
+            ...(model.variant ? { variant: model.variant } : {}),
+          };
+        }
       } catch {
         /* fall through to undefined: the session keeps its own model */
       }
@@ -87,12 +94,13 @@ function makeDriver(ctx) {
     },
 
     async createWorktree({ label }) {
-      // The plugin-side contract takes sourceDirectory/directory/branch and the
-      // strategy picks the final path, so the label becomes a branch hint.
+      // Worktree.CreateInput: projectID is the only required field; `directory`
+      // is the suggested destination and `name` labels the branch. The strategy
+      // decides the real path and returns it.
       const created = await ctx.worktree.create({
-        sourceDirectory: ctx.location.directory,
-        directory: ctx.location.directory,
-        branch: label,
+        projectID: ctx.location.project.id,
+        from: ctx.location.directory,
+        name: label,
       });
       const directory = created?.directory ?? created?.data?.directory;
       if (!directory) throw new Error("worktree.create returned no directory");
@@ -100,7 +108,7 @@ function makeDriver(ctx) {
     },
 
     async removeWorktree(directory) {
-      await ctx.worktree.remove({ directory, force: false });
+      await ctx.worktree.remove({ projectID: ctx.location.project.id, directory, force: false });
     },
   };
 }

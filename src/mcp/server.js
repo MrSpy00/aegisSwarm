@@ -17,7 +17,7 @@ import { renderBatch } from "../core/report.js";
 import { loadConfig, configPath, configError } from "../core/config.js";
 import { formatModel } from "../core/limiter.js";
 
-const SERVER_INFO = { name: "aegis-swarm", version: "2.0.0" };
+const SERVER_INFO = { name: "aegis-swarm", version: "0.1" };
 const PROTOCOL_VERSION = "2025-06-18";
 
 // ---------------------------------------------------------------- service
@@ -188,8 +188,12 @@ function makeDriver(client) {
     },
 
     async createWorktree({ label }) {
+      // Worktree.CreateInput requires projectID; `name` labels the branch and the
+      // service picks and returns the actual path.
+      const location = await client.call("get", "/api/location");
       const result = await client.call("post", "/api/worktree", {
-        projectID: (await client.call("get", "/api/location")).data.project.id,
+        projectID: location.data.project.id,
+        from: location.data.directory,
         name: label,
       });
       const directory = result?.data?.directory;
@@ -198,8 +202,9 @@ function makeDriver(client) {
     },
 
     async removeWorktree(directory) {
+      // The route is a DELETE on the collection, not POST /remove (that 404s).
       const location = await client.call("get", "/api/location");
-      await client.call("post", "/api/worktree/remove", {
+      await client.call("delete", "/api/worktree", {
         projectID: location.data.project.id,
         directory,
         force: false,
