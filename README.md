@@ -24,7 +24,7 @@ cd X:\path\to\aegisSwarm
 node scripts/install.mjs
 ```
 
-Betik eklentiyi `~/.config/opencode/plugins/aegisSwarm` altına bağlar, `opencode.json` içindeki `plugins` dizisine ekler ve `aegisSwarm.json` yoksa örnek yapılandırmadan oluşturur. İkinci çalıştırma hiçbir şeyi değiştirmez. Her yazma öncesi zaman damgalı yedek alır.
+Betik eklentiyi `~/.config/opencode/plugins/aegisSwarm` altına bağlar, `opencode.json` içindeki `plugins` dizisine ekler ve `aegisSwarm.json` yoksa örnek yapılandırmadan oluşturur. İkinci çalıştırma hiçbir şeyi değiştirmez. Her yazma öncesi zaman damgalı yedek alır. `npm run setup` aynı işi yapar.
 
 MCP sunucusunu da kaydetmek isterseniz:
 

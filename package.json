@@ -42,9 +42,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "smoke": "node scripts/smoke.mjs",
-    "install": "node scripts/install.mjs",
+    "setup": "node scripts/install.mjs",
+    "setup:skill": "node scripts/install-skill.mjs",
     "mcp": "node src/mcp/server.js"
   },
   "dependencies": {
