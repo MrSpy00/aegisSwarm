@@ -222,7 +222,7 @@ Aşağıdaki metni olduğu gibi bir yapay zeka ajanına verin. Ajan projeyi kura
 ```text
 Aşağıdaki projeyi kur ve çalıştığını kanıtla. Adımları atlama, her adımın çıktısını göster.
 
-PROJE: aegisSwarm — OpenCode için paralel çok ajanlı orkestrasyon.
+PROJE: aegisSwarm - OpenCode için paralel çok ajanlı orkestrasyon.
 Depo: https://github.com/MrSpy00/aegisSwarm
 
 1) Depoyu klonla: X:\path\to\aegisSwarm (kendi uygun dizinine)
@@ -476,7 +476,7 @@ Paste the text below into an AI agent as-is. It installs the project, verifies i
 Install the project below and prove it works. Do not skip steps; show the
 output of each one.
 
-PROJECT: aegisSwarm — parallel multi-agent orchestration for OpenCode.
+PROJECT: aegisSwarm - parallel multi-agent orchestration for OpenCode.
 Repo: https://github.com/MrSpy00/aegisSwarm
 
 1) Clone to a suitable directory of your choice.

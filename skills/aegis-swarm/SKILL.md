@@ -36,7 +36,7 @@ Kullanmayın:
 
 ### Planlama
 
-Planner'a bırakıldığında alt görevler otomatik çıkar. Daha iyi sonuç için planı kendiniz verin — özellikle dosya yollarını bildiğinizde.
+Planner'a bırakıldığında alt görevler otomatik çıkar. Daha iyi sonuç için planı kendiniz verin - özellikle dosya yollarını bildiğinizde.
 
 İyi bir plan üç şeyi yapar:
 
@@ -78,7 +78,7 @@ Varsayılan dört rol: `architect`, `coder`, `reviewer`, `tester`. Her rolün ke
 - `coder` yazar (varsayılan ajan `build`).
 - `reviewer` ve `tester` inceler ve doğrular (varsayılan ajan `general`).
 
-`roles` parametresi planı süzer: `["coder"]` verirseniz yalnızca coder rolleri koşar. Tek rol kaldığında planner atlanır ve görev doğrudan o role gider — küçük işlerde bu en hızlı yol.
+`roles` parametresi planı süzer: `["coder"]` verirseniz yalnızca coder rolleri koşar. Tek rol kaldığında planner atlanır ve görev doğrudan o role gider - küçük işlerde bu en hızlı yol.
 
 ### Eşzamanlılık
 
@@ -98,14 +98,14 @@ Tek işçi hata verirse parti çökmez; o görev `failed` işaretlenir, diğerle
 
 Çakışma gerçekten kaçınılmazsa iki seçenek:
 
-- `enforceFileOwnership: false` — riski kabul edip devam et.
-- `isolateWorktrees: true` — her işçiye kendi git worktree'si. Değişiklikler otomatik birleşmez; birleştirme sizin işiniz. Worktree yalnızca git deposunda açılabilir.
+- `enforceFileOwnership: false` - riski kabul edip devam et.
+- `isolateWorktrees: true` - her işçiye kendi git worktree'si. Değişiklikler otomatik birleşmez; birleştirme sizin işiniz. Worktree yalnızca git deposunda açılabilir.
 
 ### İzleme
 
-- `aegisSwarm_status` — anlık eşzamanlılık, koşan işçiler, son partiler.
-- `aegisSwarm_cancel` — koşanları kes, kuyruğu boşalt.
-- `aegisSwarm_doctor` — model, ajan ve yapılandırma sağlığını denetler. Bir şey çalışmıyorsa önce buraya bakın.
+- `aegisSwarm_status` - anlık eşzamanlılık, koşan işçiler, son partiler.
+- `aegisSwarm_cancel` - koşanları kes, kuyruğu boşalt.
+- `aegisSwarm_doctor` - model, ajan ve yapılandırma sağlığını denetler. Bir şey çalışmıyorsa önce buraya bakın.
 
 ### Raporu okumak
 
@@ -201,7 +201,7 @@ Four defaults: `architect`, `coder`, `reviewer`, `tester`. Each has its own agen
 - `coder` writes (default agent `build`).
 - `reviewer` and `tester` inspect and verify (default agent `general`).
 
-The `roles` argument filters the plan: `["coder"]` runs only coder roles. With a single role the planner is skipped and the task goes straight to that role — the fastest path for small jobs.
+The `roles` argument filters the plan: `["coder"]` runs only coder roles. With a single role the planner is skipped and the task goes straight to that role - the fastest path for small jobs.
 
 ### Concurrency
 
@@ -221,14 +221,14 @@ With `enforceFileOwnership` on, an overlapping file claim makes the batch `block
 
 When a conflict is truly unavoidable there are two options:
 
-- `enforceFileOwnership: false` — accept the risk and continue.
-- `isolateWorktrees: true` — one git worktree per worker. Changes do not merge automatically; merging is your job. A worktree can only be opened in a git checkout.
+- `enforceFileOwnership: false` - accept the risk and continue.
+- `isolateWorktrees: true` - one git worktree per worker. Changes do not merge automatically; merging is your job. A worktree can only be opened in a git checkout.
 
 ### Monitoring
 
-- `aegisSwarm_status` — live concurrency, running workers, recent batches.
-- `aegisSwarm_cancel` — interrupt the running ones, drain the queue.
-- `aegisSwarm_doctor` — checks model, agent and configuration health. Look here first when something does not work.
+- `aegisSwarm_status` - live concurrency, running workers, recent batches.
+- `aegisSwarm_cancel` - interrupt the running ones, drain the queue.
+- `aegisSwarm_doctor` - checks model, agent and configuration health. Look here first when something does not work.
 
 ### Reading the report
 

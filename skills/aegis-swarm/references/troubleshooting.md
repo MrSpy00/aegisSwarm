@@ -31,9 +31,9 @@ Planner iki alt göreve aynı dosyayı verdi. Bu bir hata değil, koruma.
 
 Üç çözüm:
 
-1. **Planı kendiniz verin** — dosya sınırlarını siz bilirsiniz.
-2. **`enforceFileOwnership: false`** — riski kabul edip devam edin.
-3. **`isolateWorktrees: true`** — her işçi kendi worktree'sinde; birleştirme size kalır.
+1. **Planı kendiniz verin** - dosya sınırlarını siz bilirsiniz.
+2. **`enforceFileOwnership: false`** - riski kabul edip devam edin.
+3. **`isolateWorktrees: true`** - her işçi kendi worktree'sinde; birleştirme size kalır.
 
 ### İşçiler yanlış dizine yazıyor
 
@@ -50,7 +50,7 @@ Planner bir LLM'dir. Üç şey yardımcı olur:
 - **`roles` daraltın.** Tek rol kalırsa planner tamamen atlanır.
 - **`maxTasks` düşürün.** Daha az, daha büyük alt görev genelde daha iyi plan demek.
 
-Planner cevabı ayrıştırılamazsa motor tek görevlik yedeğe düşer. Raporda `plan: fallback` görürsünüz — bu, planner'ın işe yaramadığı anlamına gelir, sessiz bir hata değil.
+Planner cevabı ayrıştırılamazsa motor tek görevlik yedeğe düşer. Raporda `plan: fallback` görürsünüz - bu, planner'ın işe yaramadığı anlamına gelir, sessiz bir hata değil.
 
 ### 429 / rate limit fırtınası
 
@@ -106,11 +106,11 @@ Rolün modelini açıkça yazmak en güvenilir çözümdür:
 
 Sırayla:
 
-1. `aegisSwarm_doctor` — yapılandırma, model, ajan.
-2. `opencode plugin list` — eklenti yüklü mü.
-3. `/reload` — yapılandırmayı yeniden oku.
-4. `npm run smoke` — MCP tarafını ayrı test et.
-5. `npm test` — çekirdek sağlam mı.
+1. `aegisSwarm_doctor` - yapılandırma, model, ajan.
+2. `opencode plugin list` - eklenti yüklü mü.
+3. `/reload` - yapılandırmayı yeniden oku.
+4. `npm run smoke` - MCP tarafını ayrı test et.
+5. `npm test` - çekirdek sağlam mı.
 
 Çekirdek testleri geçiyorsa sorun transport'tadır; geçmiyorsa çekirdektedir. Bu ayrım hata ayıklamayı yarıya indirir.
 
@@ -142,9 +142,9 @@ The planner gave two subtasks the same file. This is protection, not a failure.
 
 Three fixes:
 
-1. **Supply the plan yourself** — you know the file boundaries.
-2. **`enforceFileOwnership: false`** — accept the risk and continue.
-3. **`isolateWorktrees: true`** — each worker in its own worktree; merging is on you.
+1. **Supply the plan yourself** - you know the file boundaries.
+2. **`enforceFileOwnership: false`** - accept the risk and continue.
+3. **`isolateWorktrees: true`** - each worker in its own worktree; merging is on you.
 
 ### Workers write to the wrong directory
 
@@ -161,7 +161,7 @@ The planner is an LLM. Three things help:
 - **Narrow `roles`.** A single remaining role skips the planner entirely.
 - **Lower `maxTasks`.** Fewer, larger subtasks usually means a better plan.
 
-When the planner reply cannot be parsed the engine falls back to a single task. The report shows `plan: fallback` — that means the planner did not work, not that something failed silently.
+When the planner reply cannot be parsed the engine falls back to a single task. The report shows `plan: fallback` - that means the planner did not work, not that something failed silently.
 
 ### 429 / rate-limit storm
 
@@ -217,10 +217,10 @@ Writing the role's model explicitly is the most reliable fix:
 
 In order:
 
-1. `aegisSwarm_doctor` — configuration, models, agents.
-2. `opencode plugin list` — is the plugin loaded?
-3. `/reload` — re-read configuration.
-4. `npm run smoke` — test the MCP side separately.
-5. `npm test` — is the core sound?
+1. `aegisSwarm_doctor` - configuration, models, agents.
+2. `opencode plugin list` - is the plugin loaded?
+3. `/reload` - re-read configuration.
+4. `npm run smoke` - test the MCP side separately.
+5. `npm test` - is the core sound?
 
 If the core tests pass the fault is in a transport; if they fail it is in the core. That split halves the debugging.

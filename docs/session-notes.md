@@ -9,7 +9,7 @@ This is the technical record of the session aegisSwarm was born in: what was bro
 
 ### Başlangıç noktası
 
-OpenCode V2.2.7 üzerinde çalışan bir kurulum: 12 eklenti, 36 MCP sunucusu, 266 ajan dosyası, 271 komut, 107 beceri. Kullanıcı TUI, GUI ve CLI'de çalışan, rol başına model atanabilen bir swarm istedi — Antigravity'nin çok ajanlı yöneticisi gibi.
+OpenCode V2.2.7 üzerinde çalışan bir kurulum: 12 eklenti, 36 MCP sunucusu, 266 ajan dosyası, 271 komut, 107 beceri. Kullanıcı TUI, GUI ve CLI'de çalışan, rol başına model atanabilen bir swarm istedi - Antigravity'nin çok ajanlı yöneticisi gibi.
 
 Kısıtlar netti: çalışan hiçbir şey silinmeyecek, yalnızca bozuk olan onarılacak, hiçbir şey devre dışı bırakılmayacak.
 
@@ -32,7 +32,7 @@ V2 bu alanı tanımıyor. 266 dosyadan kaldırıldı. Uyarı sayısı sıfıra i
 1. V2 yalnızca `index.js`'i otomatik yüklüyor; `plugins/` altında duran çıplak `.mjs` dosyaları yüklenmiyordu.
 2. Eksik bağımlılıklar: `jsonc-parser`, `@morphllm/morphsdk`, `bun-pty`.
 
-Her biri dizine çevrildi (`index.mjs` + `package.json` exports), bağımlılıklar kuruldu, `plugins/v1-bridge.mjs` yazıldı — V1 kanca fabrikasını çağırıp `hooks.tool` girdilerini `ctx.tool.transform` üzerinden yeniden kaydeden bir adaptör.
+Her biri dizine çevrildi (`index.mjs` + `package.json` exports), bağımlılıklar kuruldu, `plugins/v1-bridge.mjs` yazıldı - V1 kanca fabrikasını çağırıp `hooks.tool` girdilerini `ctx.tool.transform` üzerinden yeniden kaydeden bir adaptör.
 
 Sonuç: micode 33 araç, morph 3 araç, conductor 5 araç.
 
@@ -50,7 +50,7 @@ V2 üst düzeyde kabul etmiyor; `experimental.subagent_depth` altına taşındı
 
 | Proje | Neden reddedildi |
 |---|---|
-| `opencode-swarm` (ZaxbyHub) | V1 SDK'ya (`@opencode-ai/plugin ^1.18.3`) bağımlı; kurucusu yerleşik `explore`/`general` ajanlarını devre dışı bırakıyor — kısıtı ihlal ediyor. |
+| `opencode-swarm` (ZaxbyHub) | V1 SDK'ya (`@opencode-ai/plugin ^1.18.3`) bağımlı; kurucusu yerleşik `explore`/`general` ajanlarını devre dışı bırakıyor - kısıtı ihlal ediyor. |
 | `swarm-tools` | Bun + Ollama + ayrı CLI gerektiriyor; harici çalışma zamanı bağımlılığı. |
 | `opencode-workflows` | 20+ ajan kuruyor; mevcut 266 ajanın üzerine yazma riski. |
 
@@ -89,7 +89,7 @@ Sürüm düşürme ve dokümantasyon turunda API şekilleri yeniden denetlendi:
 
 #### Planner oturum açmaz
 
-Plan üretmek için araç, geçmiş veya oturum durumu gerekmez. Oturum açmak, tüm MCP araçlarının şemasını prompt'a yükler — bu kurulumda işçi başına ~87.000 input token. Plan için bu maliyet anlamsız. Stateless üretim aynı işi 7.5 saniyede ve birkaç yüz token'la yapıyor.
+Plan üretmek için araç, geçmiş veya oturum durumu gerekmez. Oturum açmak, tüm MCP araçlarının şemasını prompt'a yükler - bu kurulumda işçi başına ~87.000 input token. Plan için bu maliyet anlamsız. Stateless üretim aynı işi 7.5 saniyede ve birkaç yüz token'la yapıyor.
 
 #### Dosya sahipliği çakışınca dur
 
@@ -129,8 +129,8 @@ Proje `0.1` olarak yayınlanır: ilk çalışan sürüm. Semver ayrıntısı (`0
 | MCP `run` (4 işçi, sınır 3) | 4/4, 32 saniye, kuyruk çalıştı |
 | MCP `run` (çakışan dosya) | `blocked`, 0 saniye, hiçbir dosya yazılmadı |
 | Plugin `run` (3 işçi paralel) | 3/3, 18 saniye, üç dosya doğru |
-| `POST /api/worktree/remove` | 404 — yanlış rota |
-| `DELETE /api/worktree` | 400 "directory unavailable" — doğru rota, doğru hata |
+| `POST /api/worktree/remove` | 404 - yanlış rota |
+| `DELETE /api/worktree` | 400 "directory unavailable" - doğru rota, doğru hata |
 
 ### Bilinerek bırakılan sınırlar
 
@@ -148,7 +148,7 @@ Bunlar eksiklik değil, kapsam kararı. Her biri README'de ve `skills/aegis-swar
 
 ### Starting point
 
-An OpenCode V2.2.7 installation: 12 plugins, 36 MCP servers, 266 agent files, 271 commands, 107 skills. The user wanted a swarm that works in the TUI, GUI and CLI, with a model assignable per role — like Antigravity's multi-agent manager.
+An OpenCode V2.2.7 installation: 12 plugins, 36 MCP servers, 266 agent files, 271 commands, 107 skills. The user wanted a swarm that works in the TUI, GUI and CLI, with a model assignable per role - like Antigravity's multi-agent manager.
 
 The constraints were clear: delete nothing that works, repair only what is broken, disable nothing.
 
@@ -171,7 +171,7 @@ V2 does not recognise the field. Removed from all 266 files. Warnings dropped to
 1. V2 auto-loads only `index.js`; loose `.mjs` files under `plugins/` were never loaded.
 2. Missing dependencies: `jsonc-parser`, `@morphllm/morphsdk`, `bun-pty`.
 
-Each became a directory (`index.mjs` + `package.json` exports), the dependencies were installed, and `plugins/v1-bridge.mjs` was written — an adapter that calls the V1 hook factory and re-registers `hooks.tool` entries through `ctx.tool.transform`.
+Each became a directory (`index.mjs` + `package.json` exports), the dependencies were installed, and `plugins/v1-bridge.mjs` was written - an adapter that calls the V1 hook factory and re-registers `hooks.tool` entries through `ctx.tool.transform`.
 
 Result: micode 33 tools, morph 3 tools, conductor 5 tools.
 
@@ -228,7 +228,7 @@ API shapes were re-audited during the version and documentation pass:
 
 #### The planner never opens a session
 
-Producing a plan needs no tools, history or session state. Opening a session loads every MCP tool schema into the prompt — around 87,000 input tokens per worker in this installation. That cost is absurd for a plan. Stateless generation does the same job in 7.5 seconds and a few hundred tokens.
+Producing a plan needs no tools, history or session state. Opening a session loads every MCP tool schema into the prompt - around 87,000 input tokens per worker in this installation. That cost is absurd for a plan. Stateless generation does the same job in 7.5 seconds and a few hundred tokens.
 
 #### Stop on file ownership conflicts
 
@@ -268,8 +268,8 @@ The project ships as `0.1`: the first working release. Not the semver detail (`0
 | MCP `run` (4 workers, cap 3) | 4/4, 32 seconds, the queue worked |
 | MCP `run` (conflicting file) | `blocked`, 0 seconds, nothing written |
 | Plugin `run` (3 workers in parallel) | 3/3, 18 seconds, three correct files |
-| `POST /api/worktree/remove` | 404 — wrong route |
-| `DELETE /api/worktree` | 400 "directory unavailable" — correct route, correct error |
+| `POST /api/worktree/remove` | 404 - wrong route |
+| `DELETE /api/worktree` | 400 "directory unavailable" - correct route, correct error |
 
 ### Deliberate limits
 

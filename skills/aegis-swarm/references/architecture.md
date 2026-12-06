@@ -23,7 +23,7 @@ src/
     └── server.js    JSON-RPC stdio + servis istemcisi
 ```
 
-Çekirdek hiçbir transport bilmez. `createEngine({ driver, storage, log })` alır ve iki taşıma aynı motoru kullanır. Bu, plugin ile MCP'nin davranışının ayrışmamasını garanti eder — birinde düzeltilen bir hata diğerinde de düzelir.
+Çekirdek hiçbir transport bilmez. `createEngine({ driver, storage, log })` alır ve iki taşıma aynı motoru kullanır. Bu, plugin ile MCP'nin davranışının ayrışmamasını garanti eder - birinde düzeltilen bir hata diğerinde de düzelir.
 
 ### Driver sözleşmesi
 

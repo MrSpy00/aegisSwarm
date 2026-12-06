@@ -1,6 +1,6 @@
 # Katkı / Contributing
 
-## <img src="../assets/flag-tr.svg" alt="Türkçe" width="24" height="16" /> Türkçe
+## <img src="assets/flag-tr.svg" alt="Türkçe" width="24" height="16" /> Türkçe
 
 Bu proje küçük ve tek amaçlı. Katkı kabul edilir, ama önce şu üç soruyu yanıtlayın: hangi sorunu çözüyor, neden mevcut kod yapamıyor, ve daha küçük bir değişiklik yeterli mi.
 
@@ -32,7 +32,7 @@ Motor rol listesini çalışma anında yapılandırmadan okur.
 
 ### Yeni bir taşıma eklemek
 
-`driver` sözleşmesini uygulayın ([skills/aegis-swarm/references/architecture.md](../skills/aegis-swarm/references/architecture.md)) ve `createEngine`'e verin. Çekirdeğe dokunmayın. Sözleşme on metottan oluşur ve hepsi zorunludur.
+`driver` sözleşmesini uygulayın ([skills/aegis-swarm/references/architecture.md](skills/aegis-swarm/references/architecture.md)) ve `createEngine`'e verin. Çekirdeğe dokunmayın. Sözleşme on metottan oluşur ve hepsi zorunludur.
 
 ### Commit mesajı
 
@@ -58,7 +58,7 @@ It now degrades to one task and says so in the report.
 
 ---
 
-## <img src="../assets/flag-en.svg" alt="English" width="24" height="16" /> English
+## <img src="assets/flag-en.svg" alt="English" width="24" height="16" /> English
 
 This project is small and single-purpose. Contributions are welcome, but answer three questions first: which problem does it solve, why can't the current code do it, and is a smaller change enough.
 
@@ -90,7 +90,7 @@ The engine reads the role list from configuration at runtime.
 
 ### Adding a transport
 
-Implement the `driver` contract ([skills/aegis-swarm/references/architecture.md](../skills/aegis-swarm/references/architecture.md)) and hand it to `createEngine`. Do not touch the core. The contract has ten methods and all are required.
+Implement the `driver` contract ([skills/aegis-swarm/references/architecture.md](skills/aegis-swarm/references/architecture.md)) and hand it to `createEngine`. Do not touch the core. The contract has ten methods and all are required.
 
 ### Commit messages
 
