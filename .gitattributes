@@ -1,0 +1,13 @@
+# Normalize line endings so a Windows clone and a Linux clone produce the
+# same diff. Source and docs are text; images would be listed as binary.
+* text=auto eol=lf
+
+*.mjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary

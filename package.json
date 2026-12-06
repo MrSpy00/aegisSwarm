@@ -1,0 +1,53 @@
+{
+  "name": "aegis-swarm",
+  "version": "2.0.0",
+  "description": "Parallel multi-agent orchestration for OpenCode, plus an MCP server any client can drive.",
+  "type": "module",
+  "license": "MIT",
+  "author": "MrSpy (aegisSoft)",
+  "homepage": "https://github.com/MrSpy00/aegisSwarm#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MrSpy00/aegisSwarm.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MrSpy00/aegisSwarm/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "mcp",
+    "swarm",
+    "multi-agent",
+    "orchestration",
+    "parallel-agents"
+  ],
+  "engines": {
+    "node": ">=20.11"
+  },
+  "exports": {
+    ".": "./src/plugin/index.js",
+    "./mcp": "./src/mcp/server.js",
+    "./core": "./src/core/engine.js"
+  },
+  "bin": {
+    "aegis-swarm-mcp": "src/mcp/server.js"
+  },
+  "files": [
+    "src",
+    "skills",
+    "config",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/",
+    "smoke": "node scripts/smoke.mjs",
+    "install": "node scripts/install.mjs",
+    "mcp": "node src/mcp/server.js"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.5"
+  }
+}

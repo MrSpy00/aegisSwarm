@@ -1,0 +1,464 @@
+/**
+ * The orchestration engine.
+ *
+ * It is transport agnostic: `createEngine` takes a `driver` that knows how to
+ * talk to OpenCode (the plugin uses the in-process context, the MCP server uses
+ * the HTTP API) and returns the operations both expose.
+ *
+ * Responsibilities kept here so both transports behave identically:
+ *   - planning and plan validation
+ *   - concurrency and provider caps
+ *   - retry with backoff
+ *   - deadlines and cancellation
+ *   - optional per-worker git worktree isolation
+ *   - batch persistence
+ */
+import { makeLimiter, withDeadline, delay, isRetryable, parseModel, formatModel } from "./limiter.js";
+import { plannerPrompt, parsePlan, fallbackPlan, findFileConflicts } from "./plan.js";
+import { assistantText, diffFiles, renderBatch } from "./report.js";
+import { loadConfig, resolveRole, configError } from "./config.js";
+
+let batchCounter = 0;
+
+function batchID() {
+  batchCounter += 1;
+  return `b${batchCounter}-${Date.now().toString(36)}`;
+}
+
+/**
+ * Read a stored batch into the current shape.
+ * v1 of the plugin wrote `{ batchID, results: [{ role, sessionID, error }] }`;
+ * accept both so upgrading does not lose history.
+ */
+export function normalizeBatch(record) {
+  if (!record || typeof record !== "object") return null;
+  if (record.id && Array.isArray(record.tasks)) return record;
+  if (!record.batchID && !Array.isArray(record.results)) return null;
+
+  return {
+    id: record.batchID ?? record.id ?? "unknown",
+    task: record.task ?? "",
+    startedAt: record.startedAt ?? 0,
+    finishedAt: record.finishedAt ?? 0,
+    status: (record.results ?? []).every((r) => !r.error) ? "succeeded" : "partial",
+    planSource: "legacy",
+    tasks: (record.results ?? []).map((result) => ({
+      role: result.role,
+      title: result.role,
+      status: result.error ? "failed" : "succeeded",
+      error: result.error ?? null,
+      sessionID: result.sessionID,
+      chars: result.chars ?? 0,
+      files: [],
+      attempts: 1,
+    })),
+  };
+}
+
+/**
+ * @param {object} options
+ * @param {object} options.driver see README "driver contract"
+ * @param {object} [options.storage] `{ get, set, remove, scan }`
+ * @param {(message: string) => void} [options.log]
+ */
+export function createEngine({ driver, storage, log = () => {} }) {
+  const running = new Map(); // taskID -> { sessionID, role, title, startedAt, controller }
+  const listeners = new Set();
+  let limiter = null;
+  let limiterKey = null;
+  let cancelled = false;
+
+  const emit = (event) => {
+    for (const listener of listeners) {
+      try {
+        listener(event);
+      } catch {
+        /* a broken listener must not break the run */
+      }
+    }
+  };
+
+  /** Rebuild the limiter when the caps change, so edits apply live. */
+  const limiterFor = (config) => {
+    const key = JSON.stringify([config.maxConcurrency, config.providerConcurrency]);
+    if (key !== limiterKey || !limiter) {
+      limiter?.drain?.(new Error("limiter replaced by a config change"));
+      limiter = makeLimiter(config.maxConcurrency, config.providerConcurrency, () => emit({ type: "concurrency" }));
+      limiterKey = key;
+    }
+    return limiter;
+  };
+
+  /** Run one role in a fresh child session and return its result. */
+  async function runTask(task, { config, batch, index, directory }) {
+    const role = resolveRole(config, task.role);
+    if (!role) {
+      return { ...task, status: "failed", error: `unknown role "${task.role}"`, attempts: 0 };
+    }
+
+    const model = parseModel(task.model ?? role.model) ?? (await driver.defaultModel());
+    const maxAttempts = Math.max(1, (role.maxRetries ?? 0) + 1);
+    const controller = new AbortController();
+    const taskID = `${batch.id}:${index}:${task.role}`;
+    // Errors are recorded on the task so one worker can never sink the batch.
+    return limiterFor(config)(model, async () => {
+      let lastError = null;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (cancelled || controller.signal.aborted) {
+          return { ...task, status: "cancelled", error: "cancelled", attempts: attempt - 1 };
+        }
+
+        let worktree;
+        let sessionID;
+        try {
+          if (role.isolateWorktree) {
+            worktree = await driver.createWorktree({ label: `${batch.id}-${index}` });
+          }
+
+          sessionID = await driver.createSession({
+            title: `aegisSwarm:${batch.id}:${task.title}`,
+            agent: role.agent,
+            model,
+            directory: worktree ?? directory,
+          });
+
+          running.set(taskID, {
+            sessionID,
+            role: task.role,
+            title: task.title,
+            startedAt: Date.now(),
+            controller,
+          });
+          emit({ type: "start", taskID, sessionID, role: task.role, title: task.title });
+
+          const promptText = worktree
+            ? `${task.prompt}\n\n[You are working in your own git worktree at ${worktree}. Commit nothing; leave your changes in the working tree.]`
+            : task.prompt;
+
+          const reply = await withDeadline(
+            driver.runPrompt({ sessionID, text: promptText }),
+            role.timeoutMs ?? config.timeoutMs,
+            taskID,
+            controller.signal,
+          );
+
+          const diff = await driver.sessionFiles(sessionID).catch(() => []);
+          running.delete(taskID);
+
+          if (!reply.text) {
+            lastError = reply.error ?? "worker produced no text";
+            // An empty reply is retryable only when the provider reported failure.
+            if (!isRetryable(lastError) || attempt === maxAttempts) {
+              return { ...task, sessionID, worktree, diff, status: "failed", error: lastError, attempts: attempt };
+            }
+          } else {
+            return {
+              ...task,
+              sessionID,
+              worktree,
+              diff,
+              status: "succeeded",
+              text: reply.text,
+              finish: reply.finish,
+              attempts: attempt,
+            };
+          }
+        } catch (error) {
+          running.delete(taskID);
+          lastError = String(error?.message ?? error);
+          if (!isRetryable(lastError) || attempt === maxAttempts) {
+            return { ...task, sessionID, worktree, status: "failed", error: lastError, attempts: attempt };
+          }
+        } finally {
+          running.delete(taskID);
+        }
+
+        const backoff = (role.retryDelayMs ?? config.retryDelayMs) * 2 ** (attempt - 1);
+        log(`retrying ${taskID} in ${backoff}ms after: ${lastError}`);
+        emit({ type: "retry", taskID, attempt, error: lastError, delay: backoff });
+        await delay(backoff, controller.signal);
+      }
+
+      return { ...task, status: "failed", error: lastError ?? "unknown failure", attempts: maxAttempts };
+    });
+  }
+
+  /**
+   * Ask the planner role for a plan.
+   *
+   * Planning uses the stateless generate endpoint rather than a session: a
+   * planner does not need tools, and a session would pay the full tool prefix
+   * cost (tens of thousands of tokens) for output that is just a JSON array.
+   */
+  async function planBatch({ task, roles, config, directory }) {
+    const plannerRole = resolveRole(config, "architect");
+    const fallbackRole = roles[0] ?? config.defaultPlan[0];
+
+    if (!plannerRole || roles.length === 1) {
+      return { tasks: fallbackPlan({ task, role: fallbackRole }), conflicts: [], source: "single role" };
+    }
+
+    const model = parseModel(plannerRole.model) ?? (await driver.defaultModel());
+    try {
+      const reply = await withDeadline(
+        driver.generateText({
+          model,
+          directory,
+          prompt: plannerPrompt({
+            task,
+            roles,
+            maxTasks: config.maxTasks,
+            enforceFileOwnership: config.enforceFileOwnership,
+          }),
+        }),
+        plannerRole.timeoutMs ?? config.timeoutMs,
+        "planner",
+      );
+
+      const parsed = parsePlan(reply.text, {
+        roles,
+        maxTasks: config.maxTasks,
+        enforceFileOwnership: config.enforceFileOwnership,
+      });
+
+      if (parsed.tasks.length === 0) {
+        log(`planner unusable (${parsed.reason}); falling back to a single task`);
+        return { tasks: fallbackPlan({ task, role: fallbackRole }), conflicts: [], source: "fallback" };
+      }
+      return { tasks: parsed.tasks, conflicts: parsed.conflicts, source: "planner" };
+    } catch (error) {
+      log(`planner failed (${error?.message ?? error}); falling back to a single task`);
+      return { tasks: fallbackPlan({ task, role: fallbackRole }), conflicts: [], source: "fallback" };
+    }
+  }
+
+  /**
+   * Run a batch.
+   * @returns {Promise<object>} the finished batch record
+   */
+  async function run({ task, plan, roles, directory }) {
+    const config = loadConfig();
+    if (!config.enabled) throw new Error("aegisSwarm is disabled in aegisSwarm.json");
+    if (!task || typeof task !== "string" || !task.trim()) throw new Error("task is required");
+
+    cancelled = false;
+    const allowed = Array.isArray(roles) && roles.length
+      ? roles.filter((name) => config.roles[name])
+      : Object.keys(config.roles);
+    if (allowed.length === 0) throw new Error("no usable role selected");
+
+    const id = batchID();
+    const startedAt = Date.now();
+    const batch = { id, task: task.slice(0, 4000), startedAt, tasks: [], status: "running" };
+
+    let planned;
+    if (Array.isArray(plan) && plan.length) {
+      const normalized = plan
+        .filter((item) => item && typeof item.prompt === "string" && item.prompt.trim())
+        .slice(0, config.maxTasks)
+        .map((item, index) => ({
+          role: allowed.includes(item.role) ? item.role : allowed[0],
+          title: String(item.title ?? `task ${index + 1}`).slice(0, 80),
+          prompt: item.prompt,
+          files: Array.isArray(item.files) ? item.files : [],
+          model: typeof item.model === "string" && item.model.includes("/") ? item.model : undefined,
+        }));
+      if (normalized.length === 0) throw new Error("plan contained no usable prompt");
+      planned = {
+        tasks: normalized,
+        conflicts: config.enforceFileOwnership ? findFileConflicts(normalized) : [],
+        source: "caller",
+      };
+    } else {
+      planned = await planBatch({ task, roles: allowed, config, directory });
+    }
+
+    if (planned.conflicts.length) {
+      batch.status = "blocked";
+      batch.finishedAt = Date.now();
+      batch.conflicts = planned.conflicts;
+      batch.tasks = planned.tasks.map((t) => ({ ...t, status: "blocked", attempts: 0 }));
+      await persist(config, batch);
+      return batch;
+    }
+
+    batch.planSource = planned.source;
+    batch.status = "running";
+    batch.tasks = planned.tasks.map((t) => ({ ...t, status: "pending" }));
+    emit({ type: "batch", phase: "start", batch });
+
+    const results = await Promise.all(
+      batch.tasks.map((task_, index) => runTask(task_, { config, batch, index, directory })),
+    );
+
+    batch.tasks = results;
+    batch.finishedAt = Date.now();
+    batch.status = results.every((r) => r.status === "succeeded")
+      ? "succeeded"
+      : results.some((r) => r.status === "succeeded")
+        ? "partial"
+        : "failed";
+    emit({ type: "batch", phase: "finish", batch });
+    await persist(config, batch);
+    return batch;
+  }
+
+  async function persist(config, batch) {
+    if (!storage) return;
+    try {
+      await storage.set(`batch:${batch.id}`, {
+        id: batch.id,
+        task: batch.task,
+        startedAt: batch.startedAt,
+        finishedAt: batch.finishedAt,
+        status: batch.status,
+        planSource: batch.planSource,
+        conflicts: batch.conflicts,
+        tasks: batch.tasks.map((t) => ({
+          role: t.role,
+          title: t.title,
+          status: t.status,
+          error: t.error,
+          sessions: t.sessionID,
+          chars: t.text?.length ?? 0,
+          files: t.diff ?? [],
+          attempts: t.attempts,
+          worktree: t.worktree,
+        })),
+      });
+      await pruneBatches(config.keepBatches);
+    } catch (error) {
+      log(`could not persist batch ${batch.id}: ${error?.message ?? error}`);
+    }
+  }
+
+  async function pruneBatches(keep) {
+    if (!storage) return;
+    const page = await storage.scan({ prefix: "batch:", limit: 500 });
+    const entries = [...(page.entries ?? [])].sort(
+      (a, b) => (b.value?.finishedAt ?? 0) - (a.value?.finishedAt ?? 0),
+    );
+    for (const entry of entries.slice(keep)) await storage.remove(entry.key).catch(() => {});
+  }
+
+  async function listBatches(limit = 10) {
+    if (!storage) return [];
+    const page = await storage.scan({ prefix: "batch:", limit: 500 });
+    return [...(page.entries ?? [])]
+      .map((entry) => normalizeBatch(entry.value))
+      .filter(Boolean)
+      .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
+      .slice(0, limit);
+  }
+
+  async function getBatch(id) {
+    if (!storage) return null;
+    return normalizeBatch(await storage.get(`batch:${id}`));
+  }
+
+  /** Interrupt every worker of the current run. */
+  async function cancel() {
+    cancelled = true;
+    const entries = [...running.entries()];
+    for (const [, entry] of entries) entry.controller?.abort();
+    await Promise.allSettled(
+      entries.map(([, entry]) => driver.interruptSession(entry.sessionID).catch(() => {})),
+    );
+    const dropped = limiter?.drain?.(new Error("cancelled")) ?? 0;
+    running.clear();
+    return { interrupted: entries.length + dropped };
+  }
+
+  function status() {
+    const config = loadConfig();
+    const now = Date.now();
+    return {
+      enabled: config.enabled,
+      configError: configError(),
+      concurrency: { global: config.maxConcurrency, perProvider: config.providerConcurrency },
+      limits: limiter?.stats?.() ?? { active: 0, queued: 0 },
+      roles: Object.fromEntries(
+        Object.entries(config.roles).map(([name, role]) => [
+          name,
+          { agent: role.agent, model: role.model ?? "(session default)" },
+        ]),
+      ),
+      defaultPlan: config.defaultPlan,
+      running: [...running.entries()].map(([taskID, entry]) => ({
+        taskID,
+        role: entry.role,
+        title: entry.title,
+        sessionID: entry.sessionID,
+        seconds: Math.round((now - entry.startedAt) / 1000),
+      })),
+    };
+  }
+
+  async function doctor() {
+    const config = loadConfig();
+    const checks = [];
+
+    checks.push({
+      name: "config",
+      ok: !configError(),
+      detail: configError() ?? "loaded",
+    });
+
+    let models = [];
+    try {
+      models = await driver.listModels();
+      checks.push({ name: "models", ok: models.length > 0, detail: `${models.length} available` });
+    } catch (error) {
+      checks.push({ name: "models", ok: false, detail: String(error?.message ?? error) });
+    }
+
+    const available = new Set(models.map((m) => `${m.providerID}/${m.id}`));
+    for (const [name, role] of Object.entries(config.roles)) {
+      const ref = role.model ?? formatModel(await driver.defaultModel());
+      checks.push({
+        name: `role:${name}`,
+        ok: !role.model || available.size === 0 || available.has(role.model),
+        detail: role.model ? `${role.model} (${ref})` : `session default (${ref})`,
+      });
+    }
+
+    let agents = [];
+    try {
+      agents = await driver.listAgents();
+      const ids = new Set(agents.map((a) => a.id));
+      for (const [name, role] of Object.entries(config.roles)) {
+        checks.push({
+          name: `agent:${name}`,
+          ok: ids.size === 0 || ids.has(role.agent),
+          detail: role.agent,
+        });
+      }
+    } catch (error) {
+      checks.push({ name: "agents", ok: false, detail: String(error?.message ?? error) });
+    }
+
+    return { ok: checks.every((c) => c.ok), checks };
+  }
+
+  const onChange = (listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+
+  return {
+    run,
+    cancel,
+    status,
+    doctor,
+    listBatches,
+    getBatch,
+    render: renderBatch,
+    onChange,
+    get running() {
+      return running.size;
+    },
+  };
+}
+
+export { assistantText, diffFiles, renderBatch, parseModel, formatModel };

@@ -1,0 +1,19 @@
+{
+  "enabled": true,
+  "maxConcurrency": 3,
+  "timeoutMs": 900000,
+  "maxRetries": 1,
+  "retryDelayMs": 2000,
+  "isolateWorktrees": false,
+  "providerConcurrency": {},
+  "maxTasks": 8,
+  "keepBatches": 25,
+  "enforceFileOwnership": true,
+  "roles": {
+    "architect": { "agent": "plan", "model": null },
+    "coder": { "agent": "build", "model": null },
+    "reviewer": { "agent": "general", "model": null },
+    "tester": { "agent": "general", "model": null }
+  },
+  "defaultPlan": ["coder"]
+}

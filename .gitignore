@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/releases
+!.yarn/plugins
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.secret
+*.secrets
+.secrets/
+auth.json
+credentials.json
+*.pem
+*.key
+!**/test-fixtures/**/*.key
+
+# aegisSwarm local state
+aegisSwarm.json
+aegis-swarm-batches.json
+*.bak-aegisswarm-*
+*.bak-*
+
+# Logs and reports
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.out
+coverage/
+.nyc_output/
+
+# Generated test artefacts
+test/tmp/
+tmp/
+temp/
+scripts/out/
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Build output
+dist/
+build/
+*.tsbuildinfo

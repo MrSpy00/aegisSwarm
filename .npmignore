@@ -1,0 +1,4 @@
+node_modules/
+*.bak-aegisswarm-*
+aegisSwarm.json
+aegis-swarm-batches.json
