@@ -35,6 +35,8 @@
   },
   "files": [
     "src",
+    "scripts",
+    "test",
     "skills",
     "config",
     "docs",

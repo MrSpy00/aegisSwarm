@@ -92,16 +92,17 @@ if (existsSync(pluginLink)) {
 }
 
 function copyDir(from, to) {
+  // The plugin only needs what it imports at runtime. Copying scripts/, tests and
+  // docs into the plugin directory just bloats it, and the source stays in place.
+  const SKIP = new Set(["node_modules", ".git", "test", "scripts", "docs", "assets", "skills", ".github"]);
   mkdirSync(to, { recursive: true });
   for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (entry.isDirectory() && SKIP.has(entry.name)) continue;
+    if (!entry.isDirectory() && /\.(md|svg)$/i.test(entry.name) && entry.name !== "LICENSE") continue;
     const source = join(from, entry.name);
     const target = join(to, entry.name);
-    if (entry.isDirectory()) {
-      if (["node_modules", ".git", "test"].includes(entry.name)) continue;
-      copyDir(source, target);
-    } else {
-      copyFileSync(source, target);
-    }
+    if (entry.isDirectory()) copyDir(source, target);
+    else copyFileSync(source, target);
   }
 }
 
@@ -158,14 +159,29 @@ if (existsSync(swarmConfig)) {
 
 // ---------------------------------------------------------------- 4. verify
 
+if (dryRun) {
+  // A dry run writes nothing, so checking the result would always fail. Report
+  // what it would do instead and exit zero unless something is genuinely wrong.
+  const blockers = [];
+  if (!existsSync(join(projectRoot, "src", "core", "engine.js"))) blockers.push("core missing from the repo");
+  if (!existsSync(join(projectRoot, "src", "mcp", "server.js"))) blockers.push("mcp missing from the repo");
+  if (!existsSync(join(projectRoot, "src", "plugin", "index.js"))) blockers.push("plugin missing from the repo");
+  console.log("");
+  for (const blocker of blockers) console.log(`FAIL ${blocker}`);
+  if (!blockers.length) console.log("ok   dry run: the repo is complete, nothing was written");
+  process.exit(blockers.length ? 1 : 0);
+}
+
 const checks = [];
 checks.push({ name: "plugin", ok: existsSync(join(pluginLink, "src", "plugin", "index.js")) });
-checks.push({ name: "config", ok: !existsSync(configFile) || readJson(configFile).plugins?.includes("./plugins/aegisSwarm") });
+checks.push({
+  name: "config",
+  ok: !existsSync(configFile) || (readJson(configFile).plugins ?? []).includes("./plugins/aegisSwarm"),
+});
 checks.push({ name: "swarm config", ok: existsSync(swarmConfig) });
 checks.push({ name: "core", ok: existsSync(join(projectRoot, "src", "core", "engine.js")) });
 checks.push({ name: "mcp", ok: existsSync(join(projectRoot, "src", "mcp", "server.js")) });
 
 console.log("");
 for (const check of checks) console.log(`${check.ok ? "ok  " : "FAIL"} ${check.name}`);
-if (dryRun) console.log("\n(dry run: nothing was written)");
 process.exit(checks.every((c) => c.ok) ? 0 : 1);

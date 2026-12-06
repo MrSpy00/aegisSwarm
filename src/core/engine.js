@@ -15,7 +15,7 @@
  */
 import { makeLimiter, withDeadline, delay, isRetryable, parseModel, formatModel } from "./limiter.js";
 import { plannerPrompt, parsePlan, fallbackPlan, findFileConflicts } from "./plan.js";
-import { assistantText, diffFiles, renderBatch } from "./report.js";
+import { assistantText, renderBatch } from "./report.js";
 import { loadConfig, resolveRole, configError } from "./config.js";
 
 let batchCounter = 0;
@@ -63,10 +63,10 @@ export function normalizeBatch(record) {
  */
 export function createEngine({ driver, storage, log = () => {} }) {
   const running = new Map(); // taskID -> { sessionID, role, title, startedAt, controller }
+  const activeControllers = new Set();
   const listeners = new Set();
   let limiter = null;
   let limiterKey = null;
-  let cancelled = false;
 
   const emit = (event) => {
     for (const listener of listeners) {
@@ -99,6 +99,10 @@ export function createEngine({ driver, storage, log = () => {} }) {
     const model = parseModel(task.model ?? role.model) ?? (await driver.defaultModel());
     const maxAttempts = Math.max(1, (role.maxRetries ?? 0) + 1);
     const controller = new AbortController();
+    // Cancellation is per worker, not per engine: a batched run that starts
+    // while another is still unwinding must not inherit its abort, and
+    // `cancel` must reach every controller alive at the time it is called.
+    activeControllers.add(controller);
     const taskID = `${batch.id}:${index}:${task.role}`;
 
     const isAbortError = (error) => /aborted|cancelled|canceled/i.test(String(error?.message ?? error));
@@ -113,11 +117,21 @@ export function createEngine({ driver, storage, log = () => {} }) {
       // fresh worktree per attempt would also leak one directory per retry.
       let worktree;
       if (role.isolateWorktree) {
-        worktree = await driver.createWorktree({ label: `${batch.id}-${index}` });
+        try {
+          worktree = await driver.createWorktree({ label: `${batch.id}-${index}` });
+        } catch (error) {
+          // A worktree that cannot be created is a real failure, not a cancel.
+          return {
+            ...task,
+            status: "failed",
+            error: `could not create a worktree: ${error?.message ?? error}`,
+            attempts: 0,
+          };
+        }
       }
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        if (cancelled || controller.signal.aborted) {
+        if (controller.signal.aborted) {
           return { ...task, worktree, status: "cancelled", error: "cancelled", attempts: attempt - 1 };
         }
 
@@ -175,7 +189,7 @@ export function createEngine({ driver, storage, log = () => {} }) {
           running.delete(taskID);
           lastError = String(error?.message ?? error);
           // An interrupt is not a failure and must not be retried.
-          if (isAbortError(lastError) || cancelled || controller.signal.aborted) {
+          if (isAbortError(lastError) || controller.signal.aborted) {
             return { ...task, sessionID, worktree, status: "cancelled", error: "cancelled", attempts: attempt };
           }
           if (!isRetryable(lastError) || attempt === maxAttempts) {
@@ -191,13 +205,15 @@ export function createEngine({ driver, storage, log = () => {} }) {
         await delay(backoff, controller.signal);
       }
 
-      if (cancelled || controller.signal.aborted) {
+      if (controller.signal.aborted) {
         return { ...task, status: "cancelled", error: "cancelled", attempts: maxAttempts };
       }
       return { ...task, status: "failed", error: lastError ?? "unknown failure", attempts: maxAttempts };
     }).catch((error) => {
       // The limiter rejected before the job ran (drain, shutdown, config swap).
       return { ...task, status: "cancelled", error: String(error?.message ?? error), attempts: 0 };
+    }).finally(() => {
+      activeControllers.delete(controller);
     });
   }
 
@@ -259,7 +275,6 @@ export function createEngine({ driver, storage, log = () => {} }) {
     if (!config.enabled) throw new Error("aegisSwarm is disabled in aegisSwarm.json");
     if (!task || typeof task !== "string" || !task.trim()) throw new Error("task is required");
 
-    cancelled = false;
     const allowed = Array.isArray(roles) && roles.length
       ? roles.filter((name) => config.roles[name])
       : Object.keys(config.roles);
@@ -399,9 +414,8 @@ export function createEngine({ driver, storage, log = () => {} }) {
 
   /** Interrupt every worker of the current run. */
   async function cancel() {
-    cancelled = true;
     const entries = [...running.entries()];
-    for (const [, entry] of entries) entry.controller?.abort();
+    for (const controller of activeControllers) controller.abort();
     await Promise.allSettled(
       entries.map(([, entry]) => driver.interruptSession(entry.sessionID).catch(() => {})),
     );
@@ -455,12 +469,18 @@ export function createEngine({ driver, storage, log = () => {} }) {
 
     const available = new Set(models.map((m) => `${m.providerID}/${m.id}`));
     for (const [name, role] of Object.entries(config.roles)) {
-      const ref = role.model ?? formatModel(await driver.defaultModel());
-      checks.push({
-        name: `role:${name}`,
-        ok: !role.model || available.size === 0 || available.has(role.model),
-        detail: role.model ? `${role.model} (${ref})` : `session default (${ref})`,
-      });
+      if (role.model) {
+        checks.push({
+          name: `role:${name}`,
+          ok: available.size === 0 || available.has(role.model),
+          detail: role.model,
+        });
+      } else {
+        // Resolve the session default once per role that relies on it, so the
+        // detail shows what the worker would actually use.
+        const ref = formatModel(await driver.defaultModel()) ?? "unresolved";
+        checks.push({ name: `role:${name}`, ok: true, detail: `session default (${ref})` });
+      }
     }
 
     let agents = [];
@@ -501,4 +521,4 @@ export function createEngine({ driver, storage, log = () => {} }) {
   };
 }
 
-export { assistantText, diffFiles, renderBatch, parseModel, formatModel };
+export { assistantText, renderBatch, parseModel, formatModel };

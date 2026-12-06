@@ -9,13 +9,13 @@
  * ~/.local/state/opencode/service.json (or $XDG_STATE_HOME) and authenticate
  * with HTTP basic using the password it holds.
  */
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createEngine } from "../core/engine.js";
-import { renderBatch } from "../core/report.js";
+import { renderBatch, assistantText } from "../core/report.js";
 import { loadConfig, configPath, configError } from "../core/config.js";
-import { formatModel } from "../core/limiter.js";
 
 const SERVER_INFO = { name: "aegis-swarm", version: "0.1" };
 const PROTOCOL_VERSION = "2025-06-18";
@@ -85,8 +85,14 @@ function makeClient(service) {
  * Batch records live next to the service registration so they survive a
  * restart. A single JSON file keeps the MCP server dependency-free; batches are
  * small metadata records, not full transcripts.
+ *
+ * Writes go through a temporary file and a rename so a crash mid-write cannot
+ * truncate the history. Reads tolerate a missing or damaged file.
+ *
+ * Exported for tests: the pagination and atomic-write behaviour is worth
+ * asserting without starting the whole server.
  */
-function makeFileStorage(file) {
+export function makeFileStorage(file) {
   const read = () => {
     try {
       const data = JSON.parse(readFileSync(file, "utf8"));
@@ -97,7 +103,9 @@ function makeFileStorage(file) {
   };
   const write = (data) => {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify(data, null, 2), "utf8");
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify(data, null, 2), "utf8");
+    renameSync(temporary, file);
   };
 
   return {
@@ -114,12 +122,20 @@ function makeFileStorage(file) {
       delete data[key];
       write(data);
     },
-    async scan({ prefix = "", limit = 100 } = {}) {
-      const entries = Object.entries(read())
-        .filter(([key]) => key.startsWith(prefix))
-        .slice(0, limit)
-        .map(([key, value]) => ({ key, value }));
-      return { entries };
+    /**
+     * Keys are stored in insertion order. `next` is the last key of this page
+     * when more remain, matching the plugin's paged storage; without it the
+     * engine stopped at the first page and both listing and pruning went blind
+     * to every later record.
+     */
+    async scan({ prefix = "", limit = 100, after } = {}) {
+      const all = Object.entries(read()).filter(([key]) => key.startsWith(prefix));
+      const start = after ? all.findIndex(([key]) => key === after) + 1 : 0;
+      const slice = all.slice(start, start + limit);
+      return {
+        entries: slice.map(([key, value]) => ({ key, value })),
+        next: start + limit < all.length ? slice.at(-1)?.[0] : undefined,
+      };
     },
   };
 }
@@ -169,7 +185,7 @@ function makeDriver(client) {
       const messageID = promptResult?.data?.id;
       await client.call("post", `/api/experimental/session/${sessionID}/wait`);
       const messages = await client.call("get", `/api/session/${sessionID}/context`);
-      return readAssistant(messages, messageID);
+      return assistantText(messages, messageID);
     },
 
     async interruptSession(sessionID) {
@@ -211,34 +227,6 @@ function makeDriver(client) {
       });
     },
   };
-}
-
-function readAssistant(messages, sinceMessageID) {
-  const list = Array.isArray(messages) ? messages : (messages?.data ?? []);
-
-  // The reply to a prompt is the last assistant message after the user message
-  // that carried it. `sinceMessageID` marks that boundary; without it the last
-  // assistant message wins.
-  let floor = -1;
-  if (sinceMessageID) {
-    floor = list.findIndex((message) => message?.id === sinceMessageID);
-  }
-
-  for (let i = list.length - 1; i > floor; i--) {
-    const message = list[i];
-    if ((message?.type ?? message?.role) !== "assistant") continue;
-    const parts = message?.content ?? message?.parts ?? [];
-    const text = (Array.isArray(parts) ? parts : [])
-      .filter((part) => part?.type === "text" || typeof part?.text === "string")
-      .map((part) => part.text ?? "")
-      .join("\n")
-      .trim();
-    if (text) return { text, finish: message.finish ?? null };
-    if (message?.finish === "error" || message?.error) {
-      return { text: "", finish: "error", error: message?.error?.message ?? "model returned an error" };
-    }
-  }
-  return { text: "", finish: null };
 }
 
 // ---------------------------------------------------------------- tools
@@ -472,27 +460,36 @@ async function handle(message) {
   fail(id, -32601, `method not found: ${method}`);
 }
 
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    let message;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      fail(null, -32700, "parse error");
-      continue;
+// ---------------------------------------------------------------- stdio
+
+// Only wire the stdio loop when this file is the entry point. Importing it for
+// tests must not attach a stdin listener that keeps the process alive.
+const isEntryPoint =
+  process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (isEntryPoint) {
+  let buffer = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        fail(null, -32700, "parse error");
+        continue;
+      }
+      handle(message).catch((error) => fail(message?.id ?? null, -32603, String(error?.message ?? error)));
     }
-    handle(message).catch((error) => fail(message?.id ?? null, -32603, String(error?.message ?? error)));
-  }
-});
+  });
 
-process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("end", () => process.exit(0));
 
-process.on("SIGTERM", () => process.exit(0));
-process.on("SIGINT", () => process.exit(0));
+  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGINT", () => process.exit(0));
+}

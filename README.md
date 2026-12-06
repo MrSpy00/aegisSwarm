@@ -98,7 +98,8 @@ Görev planner'a gider, plan işçilere dağıtılır, rapor sohbete düşer.
   "plan": [                             // opsiyonel: planner'ı atla
     { "role": "coder", "title": "api", "prompt": "...", "files": ["src/api.ts"] }
   ],
-  "roles": ["coder", "reviewer"]        // opsiyonel: rol filtresi
+  "roles": ["coder", "reviewer"],       // opsiyonel: rol filtresi
+  "directory": "X:/proje"               // opsiyonel: çalışma dizini
 }
 ```
 
@@ -197,15 +198,31 @@ Kapatmak için `enforceFileOwnership: false`. Çakışmayı görmezden gelmek ye
 ### Testler
 
 ```powershell
-npm test                              # 46 birim testi, canlı servise dokunmaz
-npm run smoke                         # MCP bağlantısı ve araç listesi
-node scripts/live-test.mjs <dizin>    # gerçek swarm, iki dosya
-node scripts/live-test2.mjs planner <dizin>
-node scripts/live-test2.mjs concurrency <dizin>
-node scripts/live-test2.mjs conflict <dizin>
+npm test                              # 82 birim testi, canlı servise dokunmaz
+npm run smoke                         # MCP bağlantısı ve 6 araç (token harcamaz)
+node scripts/live-test.mjs <dizin>    # gerçek swarm: 2 dosya, sonra içerikleri doğrular
+node scripts/live-test2.mjs planner <dizin>       # planner yolu
+node scripts/live-test2.mjs concurrency <dizin>   # 4 işçi / sınır 3, kuyruk
+node scripts/live-test2.mjs conflict <dizin>      # çakışan dosya, bloklanmalı
+node scripts/live-test3.mjs <dizin>               # iptal, sonra yeni parti
 ```
 
-Birim testleri sahte bir driver kullanır: planlama, eşzamanlılık, yeniden deneme, iptal ve kalıcılık deterministik olarak doğrulanır, token harcanmaz.
+Üç grup test var:
+
+| Grup | Ne yapar | Token |
+|---|---|---|
+| `npm test` | 82 birim testi. Planlama, ayrıştırma, dosya sahipliği, eşzamanlılık, zaman aşımı, iptal, kalıcılık, yapılandırma, rapor. Sahte driver. | 0 |
+| `npm run smoke` | Sunucu açılıyor mu, 6 araç listeleniyor mu, servise bağlanıyor mu. Sadece okuma. | 0 |
+| `live-test*.mjs` | Gerçek modelle gerçek swarm. Her betik sonunda dosyaları okuyup içeriği doğrular; yeşil rapor sessiz hatayı gizleyemez. | var |
+
+Canlı betikler gerçek bir dizin ister ve o dizine iki dosya yazar:
+
+```powershell
+$t = "$env:TEMP\aegis-live"; New-Item -ItemType Directory -Force $t | Out-Null
+node scripts/live-test.mjs $t
+```
+
+Birim testleri sahte bir driver kullanır: iptal, zaman aşımı, yeniden deneme ve kalıcılık deterministik olarak doğrulanır, token harcanmaz.
 
 ### Sınırlar
 
@@ -229,7 +246,7 @@ Depo: https://github.com/MrSpy00/aegisSwarm
 
 1) Depoyu klonla: X:\path\to\aegisSwarm (kendi uygun dizinine)
 2) Node sürümünü kontrol et: node -v  (20.11 veya üstü gerekli)
-3) npm test çalıştır. Beklenen: 46 test, 46 geçti, 0 başarısız.
+3) npm test çalıştır. Beklenen: 82 test, 82 geçti, 0 başarısız.
    Geçmezse kuruluma devam etme; çıktıyı bana göster.
 4) node scripts/install.mjs çalıştır. Sonunda beş "ok" satırı görmelisin:
    plugin, config, swarm config, core, mcp
@@ -353,7 +370,8 @@ The task goes to the planner, the plan is spread across workers, the report land
   "plan": [                            // optional: skip the planner
     { "role": "coder", "title": "api", "prompt": "...", "files": ["src/api.ts"] }
   ],
-  "roles": ["coder", "reviewer"]       // optional: role filter
+  "roles": ["coder", "reviewer"],      // optional: role filter
+  "directory": "X:/project"            // optional: working directory
 }
 ```
 
@@ -452,15 +470,31 @@ Turn it off with `enforceFileOwnership: false`. Rather than ignoring the conflic
 ### Tests
 
 ```powershell
-npm test                              # 46 unit tests, no live service
-npm run smoke                         # MCP connection and tool list
-node scripts/live-test.mjs <dir>      # real swarm, two files
-node scripts/live-test2.mjs planner <dir>
-node scripts/live-test2.mjs concurrency <dir>
-node scripts/live-test2.mjs conflict <dir>
+npm test                              # 82 unit tests, no live service
+npm run smoke                         # MCP connection and 6 tools, spends nothing
+node scripts/live-test.mjs <dir>      # real swarm: 2 files, then reads them back
+node scripts/live-test2.mjs planner <dir>       # planner path
+node scripts/live-test2.mjs concurrency <dir>   # 4 workers at cap 3, the queue
+node scripts/live-test2.mjs conflict <dir>      # overlapping file, must block
+node scripts/live-test3.mjs <dir>               # cancel, then a fresh batch
 ```
 
-The unit tests use a fake driver: planning, concurrency, retries, cancellation and persistence are asserted deterministically and spend no tokens.
+Three groups of tests:
+
+| Group | What it does | Tokens |
+|---|---|---|
+| `npm test` | 82 unit tests. Planning, parsing, file ownership, concurrency, timeouts, cancellation, persistence, configuration, reporting. Fake driver. | 0 |
+| `npm run smoke` | Does the server start, list 6 tools and reach the service. Read-only. | 0 |
+| `live-test*.mjs` | A real swarm against a real model. Every script reads the files back and checks their content, so a green report cannot hide a silent failure. | yes |
+
+The live scripts need a real directory and write two files into it:
+
+```powershell
+$t = "$env:TEMP\aegis-live"; New-Item -ItemType Directory -Force $t | Out-Null
+node scripts/live-test.mjs $t
+```
+
+The unit tests use a fake driver: cancellation, timeouts, retries and persistence are asserted deterministically and spend no tokens.
 
 ### Limits
 
@@ -485,7 +519,7 @@ Repo: https://github.com/MrSpy00/aegisSwarm
 
 1) Clone to a suitable directory of your choice.
 2) Check Node: node -v  (20.11 or newer is required)
-3) Run npm test. Expected: 46 tests, 46 passed, 0 failed.
+3) Run npm test. Expected: 82 tests, 82 passed, 0 failed.
    If it fails, stop and show me the output.
 4) Run node scripts/install.mjs. You should end with five "ok" lines:
    plugin, config, swarm config, core, mcp

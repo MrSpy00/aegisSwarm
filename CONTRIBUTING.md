@@ -15,7 +15,7 @@ Bu dört kural tartışmaya açık değil. Bir katkı bunlardan birini bozuyorsa
 
 ### Değişiklik yaparken
 
-- **Testleri çalıştırın.** `npm test` 46 testi geçmeli. Yeni davranış ekliyorsanız testini de ekleyin; sahte driver kullanın, canlı servise dokunmayın.
+- **Testleri çalıştırın.** `npm test` 82 testi geçmeli. Yeni davranış ekliyorsanız testini de ekleyin; sahte driver kullanın, canlı servise dokunmayın.
 - **İki taşımayı eşit tutun.** Motorda yapılan bir değişiklik iki taşıma için de geçerlidir. Yeni bir araç ekliyorsanız ikisine de ekleyin.
 - **Hata yollarını atlamayın.** Bir işçi hatası partiyi çökertmemeli. Bir ağ hatası yeniden denenmeli, bir kimlik hatası denenmemeli.
 - **Yorum yalnızca "neden"i yazsın.** Kod "ne" yaptığını zaten gösterir.
@@ -73,7 +73,7 @@ These four rules are not up for debate. A contribution that breaks one is reject
 
 ### While you change code
 
-- **Run the tests.** `npm test` must pass all 46. Adding behaviour means adding its test; use the fake driver and never touch a live service.
+- **Run the tests.** `npm test` must pass all 82. Adding behaviour means adding its test; use the fake driver and never touch a live service.
 - **Keep both transports equal.** A change in the engine applies to both. A new tool goes into both.
 - **Do not skip error paths.** One worker failing must not sink the batch. A network error retries, an auth error does not.
 - **Comments explain "why" only.** The code already says what it does.

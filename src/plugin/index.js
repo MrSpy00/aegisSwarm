@@ -9,9 +9,8 @@
  */
 import { Plugin } from "@opencode/plugin";
 import { createEngine } from "../core/engine.js";
-import { renderBatch } from "../core/report.js";
-import { loadConfig, resolveRole, configError, configPath } from "../core/config.js";
-import { parseModel, formatModel } from "../core/limiter.js";
+import { renderBatch, assistantText } from "../core/report.js";
+import { loadConfig } from "../core/config.js";
 
 const PLUGIN_ID = "aegisSwarm";
 
@@ -74,7 +73,7 @@ function makeDriver(ctx) {
       await ctx.session.prompt({ sessionID, text });
       await ctx.session.wait({ sessionID });
       const messages = await ctx.session.context({ sessionID });
-      return readAssistant(messages);
+      return assistantText(messages);
     },
 
     async interruptSession(sessionID) {
@@ -111,26 +110,6 @@ function makeDriver(ctx) {
       await ctx.worktree.remove({ projectID: ctx.location.project.id, directory, force: false });
     },
   };
-}
-
-/** Extract assistant text from a session context response. */
-function readAssistant(messages) {
-  const list = Array.isArray(messages) ? messages : (messages?.data ?? []);
-  for (let i = list.length - 1; i >= 0; i--) {
-    const message = list[i];
-    if ((message?.type ?? message?.role) !== "assistant") continue;
-    const parts = message?.content ?? message?.parts ?? [];
-    const text = (Array.isArray(parts) ? parts : [])
-      .filter((part) => part?.type === "text" || typeof part?.text === "string")
-      .map((part) => part.text ?? "")
-      .join("\n")
-      .trim();
-    if (text) return { text, finish: message.finish ?? null };
-    if (message?.finish === "error") {
-      return { text: "", finish: "error", error: message?.error?.message ?? "model returned an error" };
-    }
-  }
-  return { text: "", finish: null };
 }
 
 /** Storage adapter over ctx.storage. */
@@ -189,6 +168,10 @@ export default Plugin.define({
               items: { type: "string" },
               description: "Restrict to these role names (defaults to every configured role).",
             },
+            directory: {
+              type: "string",
+              description: "Directory the workers operate in. Defaults to the current project.",
+            },
           },
           required: ["task"],
         },
@@ -198,6 +181,7 @@ export default Plugin.define({
             task: input.task,
             plan: input.plan,
             roles: input.roles,
+            directory: input.directory,
           });
           return textResult(renderBatch(batch), {
             batchID: batch.id,

@@ -92,6 +92,18 @@ Sürüm ve dil turundan sonra "kesin hatasız mı" sorusu üzerine iptal, zaman 
 20. **Worktree her denemede yeniden açılıyordu.** `createWorktree` deneme döngüsünün içindeydi: bir yeniden deneme hem önceki denemenin yarım düzenlemelerini atıyor hem de diske bir worktree daha bırakıyordu. Artık görev başına bir worktree, iki deneme de aynı dizinde.
 21. **Pruning tek sayfada körleşiyordu.** `scan({ limit: 500 })` tek çağrıyla okunuyordu. 500'den fazla parti birikince `keepBatches` sınırı hiç uygulanmıyordu. Ölçüm: 700 kayıt, `keepBatches: 5`, temizlikten sonra 206 kayıt kaldı. Artık `next` imleci takip edilerek tüm sayfalar okunuyor; aynı senaryo 5 kayıt bırakıyor.
 
+### Dördüncü turda bulunan hatalar
+
+Beş kaynak dosya baştan sona okundu, her yeni düzeltme için regresyon testi yazıldı:
+
+22. **MCP dosya deposu ilk sayfada körleşiyordu.** `makeFileStorage.scan` `limit` kadar kayıt döndürüp kesiyordu, `next` imleci hiç yoktu. Motor imleci takip ettiği için ilk 200 partiden sonra hem liste hem budama en yeni kayıtları göremez oldu. Bu, 21. hatanın plugin tarafındaki ikiziydi: aynı düzeltme iki taşımada ayrı ayrı gerekliydi. Artık `next` imleci var; 25 kayıt / limit 10 ile üç sayfa, tekrar yok.
+23. **Parti dosyasına yazma atomik değildi.** `writeFileSync` doğrudan hedef dosyaya yazıyordu; yazma sırasında çökme tüm geçmişi yarım JSON'a çeviriyordu. Artık geçici dosyaya yazılıp `rename` ile taşınıyor.
+24. **`cancel()` tüm motoru iptal ediyordu.** `cancelled` bayrağı motor geneliydi ve her `run()` başında sıfırlanıyordu. Önceki iptal edilmiş parti hâlâ kapanırken başlayan yeni parti bayrağı miras alıp hiç iş yapmadan `cancelled` dönüyordu; ayrıca `cancel()` yalnızca `running` haritasındaki controller'lara eriştiği için kuyrukta bekleyen işin controller'ı abort edilmiyordu. Artık iptal işçi başına: her görev kendi `AbortController`'ını bir sete kaydediyor, `cancel()` hepsini abort ediyor.
+25. **Worktree açılamayınca işçi "cancelled" görünüyordu.** `createWorktree` limiter'ın içinde ve `try` dışındaydı; fırlattığı hata genel `.catch`'e düşüp `cancelled` olarak etiketleniyordu. Git deposu olmayan bir dizinde `isolateWorktrees: true` açmak "iptal edildi" diyordu, oysa iş hiç başlamamıştı. Artık `failed` ve hata metni gerçek nedeni taşıyor.
+26. **`doctor` model adını iki kez yazıyordu.** `role.model` doluyken `ref` de aynı değere çözülüyor, çıktı `commandcode/deepseek/deepseek-v4.1-flash (commandcode/deepseek/deepseek-v4.1-flash)` oluyordu. Artık model verilmişse yalnızca model, verilmemişse çözülen oturum varsayılanı yazılıyor.
+
+Bunlara ek olarak: plugin'in `aegisSwarm_run` aracı `directory` parametresini hiç sunmuyordu (MCP sunuyordu), eşitlendi. `engine.js`'de kullanılmayan `diffFiles` import'u ve re-export'u kaldırıldı. `server.js` artık yalnızca doğrudan çalıştırıldığında stdio döngüsünü açıyor, böylece depolama katmanı test edilebiliyor.
+
 ### Tasarım kararları ve gerekçeleri
 
 #### Çekirdek taşımadan bağımsız
@@ -122,26 +134,45 @@ Proje `0.1` olarak yayınlanır: ilk çalışan sürüm. Semver ayrıntısı (`0
 
 #### Birim testleri
 
-46 test, sahte driver ile. Planlama, ayrıştırma, dosya sahipliği, eşzamanlılık, yeniden deneme, iptal, kalıcılık, geriye dönük şema uyumluluğu. Canlı servise dokunmaz, token harcamaz.
+82 test, sahte driver ile. Planlama, ayrıştırma, dosya sahipliği, eşzamanlılık, yeniden deneme, iptal, kalıcılık, geriye dönük şema uyumluluğu, yapılandırma ve rapor. Canlı servise dokunmaz, token harcamaz.
+
+| Dosya | Test |
+|---|---|
+| `test/engine.test.js` | 22 |
+| `test/plan.test.js` | 17 |
+| `test/config.test.js` | 15 |
+| `test/report.test.js` | 12 |
+| `test/limiter.test.js` | 11 |
+| `test/storage.test.js` | 6 |
 
 ```
-ℹ tests 46
-ℹ pass 46
+ℹ tests 82
+ℹ pass 82
 ℹ fail 0
 ```
 
+#### Duman testi
+
+`npm run smoke` sunucuyu açar, altı aracı listeler, servise bağlanır ve bilinmeyen bir parti kimliğini sorgular. 287 ms sürer, token harcamaz.
+
 #### Canlı testler
+
+Her betik sonunda yazdığı dosyaları okuyup içeriğini doğrular; yeşil rapor sessiz hatayı gizleyemez.
 
 | Test | Sonuç |
 |---|---|
 | MCP `doctor` | 632 model, 273 ajan, dört rol de geçerli |
-| MCP `run` (2 dosya, plan verilmiş) | 2/2, 18 saniye, dosyalar doğru içerikle yazıldı |
-| MCP `run` (planner yolu) | 2/2, 27 saniye, `plan: planner` |
-| MCP `run` (4 işçi, sınır 3) | 4/4, 32 saniye, kuyruk çalıştı |
-| MCP `run` (çakışan dosya) | `blocked`, 0 saniye, hiçbir dosya yazılmadı |
+| `live-test.mjs` (2 dosya, plan verilmiş) | 2/2, 24 saniye, `alpha.txt` = ALPHA, `beta.txt` = BETA |
+| `live-test2.mjs planner` | 2/2, 30 saniye, `plan: planner`, iki dosya da yerinde |
+| `live-test2.mjs concurrency` | 4/4, 42 saniye, kuyruk çalıştı, dört dosya da yerinde |
+| `live-test2.mjs conflict` | `blocked`, 0 saniye, hiçbir dosya yazılmadı |
 | Plugin `run` (3 işçi paralel) | 3/3, 18 saniye, üç dosya doğru |
 | `POST /api/worktree/remove` | 404 - yanlış rota |
 | `DELETE /api/worktree` | 400 "directory unavailable" - doğru rota, doğru hata |
+
+#### Kurulum testi
+
+İzole bir `OPENCODE_CONFIG_DIR` üzerinde sıfırdan kurulum: eklenti eklendi, kullanıcının başka eklentisi korundu, yedek yazıldı, ikinci çalıştırma hiçbir şey değiştirmedi. Symlink izni olmayan makineler için kopyalama yolu 13/13 doğru: dört kaynak dizin ve `package.json`/`LICENSE` kopyalanır, `scripts`/`docs`/`test`/`assets`/`skills` ve `.md` dosyaları kopyalanmaz.
 
 ### Bilinerek bırakılan sınırlar
 
@@ -242,6 +273,18 @@ After the version and language pass, the question "is it definitely free of bugs
 20. **A worktree was recreated on every attempt.** `createWorktree` sat inside the attempt loop, so a retry both discarded the edits the previous attempt had made and left another directory on disk. Now one worktree per task, shared by both attempts.
 21. **Pruning went blind past one page.** `scan({ limit: 500 })` was called once. With more than 500 batches stored, `keepBatches` never applied. Measured: 700 records with `keepBatches: 5` left 206 behind. The cursor is now followed through every page; the same scenario leaves 5.
 
+### Bugs found in the fourth pass
+
+All five source files were read end to end, and every new fix got a regression test:
+
+22. **The MCP file store went blind at the first page.** `makeFileStorage.scan` returned `limit` records and stopped, with no `next` cursor at all. Since the engine follows the cursor, after 200 batches neither listing nor pruning could see the newest records. This was the twin of bug 21 on the plugin side: the same fix was needed in both transports. There is a `next` cursor now; 25 records at limit 10 gives three pages with no duplicates.
+23. **Writing the batch file was not atomic.** `writeFileSync` wrote straight to the target, so a crash mid-write turned the whole history into half a JSON document. It now writes a temporary file and renames it into place.
+24. **`cancel()` cancelled the whole engine.** The `cancelled` flag was engine-wide and reset at the start of every `run()`. A new batch starting while a cancelled batch was still unwinding inherited the flag and returned `cancelled` without doing any work. `cancel()` also only reached the controllers in the `running` map, so a worker still in the queue was never aborted. Cancellation is per worker now: each task registers its own `AbortController` in a set and `cancel()` aborts them all.
+25. **A worktree that failed to open reported the worker as "cancelled".** `createWorktree` ran inside the limiter but outside the `try`, so the error it threw reached the generic `.catch` and was labelled `cancelled`. Turning `isolateWorktrees: true` on in a non-git directory said "cancelled" even though the work never started. It is `failed` now, with the real cause in the error text.
+26. **`doctor` printed the model name twice.** With `role.model` set, `ref` resolved to the same value, so the line read `commandcode/deepseek/deepseek-v4.1-flash (commandcode/deepseek/deepseek-v4.1-flash)`. A configured model now shows only the model; a role without one shows the resolved session default.
+
+Alongside those: the plugin's `aegisSwarm_run` never exposed a `directory` argument (MCP did), now it does. An unused `diffFiles` import and re-export were removed from `engine.js`. `server.js` only attaches its stdio loop when it is the entry point, so the storage layer is testable.
+
 ### Design decisions and their reasons
 
 #### The core is transport-agnostic
@@ -272,26 +315,45 @@ The project ships as `0.1`: the first working release. Not the semver detail (`0
 
 #### Unit tests
 
-46 tests against a fake driver. Planning, parsing, file ownership, concurrency, retries, cancellation, persistence, backward-compatible schema reads. No live service, no tokens.
+82 tests against a fake driver. Planning, parsing, file ownership, concurrency, retries, cancellation, persistence, backward-compatible schema reads, configuration and reporting. No live service, no tokens.
+
+| File | Tests |
+|---|---|
+| `test/engine.test.js` | 22 |
+| `test/plan.test.js` | 17 |
+| `test/config.test.js` | 15 |
+| `test/report.test.js` | 12 |
+| `test/limiter.test.js` | 11 |
+| `test/storage.test.js` | 6 |
 
 ```
-ℹ tests 46
-ℹ pass 46
+ℹ tests 82
+ℹ pass 82
 ℹ fail 0
 ```
 
+#### Smoke test
+
+`npm run smoke` starts the server, lists six tools, reaches the service and queries an unknown batch id. Takes 287 ms and spends no tokens.
+
 #### Live tests
+
+Every script reads the files it wrote back and checks their content, so a green report cannot hide a silent failure.
 
 | Test | Result |
 |---|---|
 | MCP `doctor` | 632 models, 273 agents, all four roles valid |
-| MCP `run` (2 files, caller plan) | 2/2, 18 seconds, files written with the right content |
-| MCP `run` (planner path) | 2/2, 27 seconds, `plan: planner` |
-| MCP `run` (4 workers, cap 3) | 4/4, 32 seconds, the queue worked |
-| MCP `run` (conflicting file) | `blocked`, 0 seconds, nothing written |
+| `live-test.mjs` (2 files, caller plan) | 2/2, 24 seconds, `alpha.txt` = ALPHA, `beta.txt` = BETA |
+| `live-test2.mjs planner` | 2/2, 30 seconds, `plan: planner`, both files present |
+| `live-test2.mjs concurrency` | 4/4, 42 seconds, the queue worked, all four files present |
+| `live-test2.mjs conflict` | `blocked`, 0 seconds, nothing written |
 | Plugin `run` (3 workers in parallel) | 3/3, 18 seconds, three correct files |
 | `POST /api/worktree/remove` | 404 - wrong route |
 | `DELETE /api/worktree` | 400 "directory unavailable" - correct route, correct error |
+
+#### Install test
+
+A from-scratch install against an isolated `OPENCODE_CONFIG_DIR`: the plugin was added, the user's other plugin was preserved, a backup was written, and a second run changed nothing. The copy fallback for machines without symlink privilege verified 13/13: the four source directories plus `package.json`/`LICENSE` are copied; `scripts`/`docs`/`test`/`assets`/`skills` and the `.md` files are not.
 
 ### Deliberate limits
 

@@ -428,3 +428,86 @@ test("loadConfig returns defaults when the file is missing", () => {
   assert.ok(config.maxConcurrency >= 1);
   assert.ok(config.roles.coder);
 });
+
+test("a second batch is not cancelled by the first batch's cancel", async () => {
+  // The cancel flag used to be engine-wide. A run started while an earlier,
+  // cancelled run was still unwinding inherited the abort and reported every
+  // worker as cancelled before doing any work.
+  let release;
+  const driver = makeFakeDriver({
+    runPrompt: ({ text }) =>
+      text.includes("slow") ? new Promise((resolve) => (release = resolve)) : { text: "fast done" },
+  });
+  const engine = createEngine({ driver, storage: memoryStorage() });
+
+  const slow = engine.run({
+    task: "slow",
+    plan: [{ role: "coder", title: "slow", prompt: "slow", files: [] }],
+    roles: ["coder"],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await engine.cancel();
+  release?.({ text: "late" });
+  await slow;
+
+  const next = await engine.run({
+    task: "after cancel",
+    plan: [{ role: "coder", title: "next", prompt: "next", files: [] }],
+    roles: ["coder"],
+  });
+
+  assert.equal(next.status, "succeeded", "a fresh batch must run normally after a cancel");
+  assert.equal(next.tasks[0].status, "succeeded");
+});
+
+test("a worktree that cannot be created fails the worker instead of cancelling it", async () => {
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-wtfail-${Date.now()}.json`);
+  writeFileSync(cfgPath, JSON.stringify({ enabled: true, isolateWorktrees: true }));
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    const driver = makeFakeDriver();
+    driver.createWorktree = async () => {
+      throw new Error("not a git repository");
+    };
+    const engine = createEngine({ driver, storage: memoryStorage() });
+
+    const batch = await engine.run({
+      task: "needs a worktree",
+      plan: [{ role: "coder", title: "t", prompt: "p", files: [] }],
+      roles: ["coder"],
+    });
+
+    assert.equal(batch.status, "failed");
+    assert.equal(batch.tasks[0].status, "failed");
+    assert.match(batch.tasks[0].error, /not a git repository/);
+    assert.equal(driver.calls.createSession, 0, "no session is opened without a worktree");
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
+});
+
+test("doctor does not repeat a configured model name in its detail", async () => {
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-doctor-${Date.now()}.json`);
+  writeFileSync(
+    cfgPath,
+    JSON.stringify({ enabled: true, roles: { coder: { agent: "build", model: "test/default" } } }),
+  );
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    const engine = createEngine({ driver: makeFakeDriver(), storage: memoryStorage() });
+    const report = await engine.doctor();
+    const check = report.checks.find((c) => c.name === "role:coder");
+    assert.equal(check.detail, "test/default", "the detail is the model, not 'model (model)'");
+    assert.equal(check.ok, true);
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
+});

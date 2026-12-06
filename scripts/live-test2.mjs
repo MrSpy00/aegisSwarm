@@ -1,108 +1,93 @@
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const server = join(here, "..", "src", "mcp", "server.js");
-const child = spawn(process.execPath, [server], { stdio: ["pipe", "pipe", "pipe"] });
-
-let buffer = "";
-const pending = new Map();
-let nextId = 1;
-
-child.stdout.setEncoding("utf8");
-child.stdout.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const message = JSON.parse(line);
-    const resolve = pending.get(message.id);
-    if (resolve) {
-      pending.delete(message.id);
-      resolve(message);
-    }
-  }
-});
-child.stderr.setEncoding("utf8");
-child.stderr.on("data", (chunk) => process.stderr.write(`[server] ${chunk}`));
-
-function request(method, params, timeout = 900000) {
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    pending.set(id, resolve);
-    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-    setTimeout(() => {
-      if (pending.has(id)) {
-        pending.delete(id);
-        reject(new Error(`timeout waiting for ${method}`));
-      }
-    }, timeout);
-  });
-}
-const notify = (m, p) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: m, params: p })}\n`);
-const textOf = (r) => r?.content?.map((c) => c.text).join("\n") ?? "";
+/**
+ * Live test: the three paths the unit tests cannot reach.
+ *
+ *   planner     - no caller plan, several roles, so the architect actually runs
+ *   concurrency - more workers than the cap, so the queue is exercised
+ *   conflict    - two subtasks claim one file, so the batch must block
+ *
+ * Usage: node scripts/live-test2.mjs <planner|concurrency|conflict> <directory>
+ */
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { startServer, callTool, head } from "./mcp-client.mjs";
 
 const mode = process.argv[2] ?? "planner";
-const dir = process.argv[3] ?? process.cwd();
+const dir = resolve(process.argv[3] ?? process.cwd());
+const client = startServer();
 
 try {
-  await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
-  notify("notifications/initialized", {});
-
-  const started = Date.now();
+  await client.connect();
 
   if (mode === "planner") {
-    // No caller plan: the architect must split it, and the roles list is > 1 so
-    // the planner path is actually taken.
-    const response = await request("tools/call", {
-      name: "aegisSwarm_run",
-      arguments: {
-        directory: dir,
-        roles: ["coder", "reviewer"],
-        task: "Create two separate files in the current directory: gamma.txt containing exactly GAMMA and delta.txt containing exactly DELTA. Do not create any other file.",
-      },
+    const started = Date.now();
+    const report = await callTool(client, "aegisSwarm_run", {
+      directory: dir,
+      roles: ["coder", "reviewer"],
+      task: `Create two separate files in ${dir}: gamma.txt containing exactly GAMMA and delta.txt containing exactly DELTA. Do not create any other file.`,
     });
-    const body = textOf(response.result);
-    console.log(`elapsed_ms=${Date.now() - started} isError=${response.result?.isError}`);
-    console.log(body.split("\n").slice(0, 14).join("\n"));
+    console.log(`elapsed_ms=${Date.now() - started}`);
+    console.log(head(report, 12));
+
+    const checks = [
+      ["gamma.txt", "GAMMA"],
+      ["delta.txt", "DELTA"],
+    ];
+    let failed = 0;
+    for (const [name, want] of checks) {
+      const path = resolve(dir, name);
+      const ok = existsSync(path);
+      if (!ok) failed++;
+      console.log(`${ok ? "ok  " : "FAIL"} ${name} exists=${ok}`);
+    }
+    process.exitCode = failed ? 1 : 0;
   } else if (mode === "concurrency") {
-    // Four workers, global cap is 3: forces one to queue.
+    // Four workers against a default cap of three: one has to queue.
     const plan = ["w1", "w2", "w3", "w4"].map((name) => ({
       role: "coder",
       title: name,
-      prompt: `Create the file ${name}.txt containing exactly ${name.toUpperCase()}. Then stop.`,
-      files: [`${name}.txt`],
+      prompt: `Create the file ${dir}\\${name}.txt containing exactly ${name.toUpperCase()}. Then stop.`,
+      files: [`${dir}\\${name}.txt`],
     }));
-    const response = await request("tools/call", {
-      name: "aegisSwarm_run",
-      arguments: { task: "four files", directory: dir, plan },
+    const started = Date.now();
+    const report = await callTool(client, "aegisSwarm_run", {
+      task: "four independent files",
+      directory: dir,
+      plan,
     });
-    const body = textOf(response.result);
-    console.log(`elapsed_ms=${Date.now() - started} isError=${response.result?.isError}`);
-    console.log(body.split("\n").slice(0, 6).join("\n"));
-    const status = await request("tools/call", { name: "aegisSwarm_status", arguments: {} });
-    console.log("\nstatus slots:", textOf(status.result).split("\n").find((l) => l.startsWith("slots")));
+    console.log(`elapsed_ms=${Date.now() - started}`);
+    console.log(head(report, 6));
+
+    const status = await callTool(client, "aegisSwarm_status");
+    console.log(status.split("\n").find((l) => l.startsWith("slots")) ?? "(no slots line)");
+
+    const missing = ["w1", "w2", "w3", "w4"].filter((n) => !existsSync(resolve(dir, `${n}.txt`)));
+    console.log(missing.length ? `MISSING ${missing.join(", ")}` : "all four files present");
+    process.exitCode = missing.length ? 1 : 0;
   } else if (mode === "conflict") {
-    const response = await request("tools/call", {
-      name: "aegisSwarm_run",
-      arguments: {
-        task: "conflicting ownership",
-        directory: dir,
-        plan: [
-          { role: "coder", title: "a", prompt: "write a", files: ["shared.txt"] },
-          { role: "coder", title: "b", prompt: "write b", files: ["shared.txt"] },
-        ],
-      },
+    const report = await callTool(client, "aegisSwarm_run", {
+      task: "conflicting ownership",
+      directory: dir,
+      plan: [
+        { role: "coder", title: "a", prompt: "write a", files: ["shared.txt"] },
+        { role: "coder", title: "b", prompt: "write b", files: ["shared.txt"] },
+      ],
     });
-    console.log(textOf(response.result).split("\n").slice(0, 8).join("\n"));
+    const blocked = /BLOCKED: file ownership overlaps/.test(report);
+    console.log(head(report, 8));
+    console.log(blocked ? "ok   batch blocked before running" : "FAIL batch was not blocked");
+    console.log(
+      existsSync(resolve(dir, "shared.txt"))
+        ? "FAIL shared.txt was written despite the conflict"
+        : "ok   nothing was written",
+    );
+    process.exitCode = blocked ? 0 : 1;
+  } else {
+    console.error(`unknown mode "${mode}". Use planner, concurrency or conflict.`);
+    process.exitCode = 2;
   }
 } catch (error) {
   console.error("failed:", error.message);
+  process.exitCode = 1;
 } finally {
-  child.stdin.end();
-  child.kill();
-  process.exit(0);
+  client.close();
 }
