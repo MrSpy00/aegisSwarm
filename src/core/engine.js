@@ -100,22 +100,29 @@ export function createEngine({ driver, storage, log = () => {} }) {
     const maxAttempts = Math.max(1, (role.maxRetries ?? 0) + 1);
     const controller = new AbortController();
     const taskID = `${batch.id}:${index}:${task.role}`;
-    // Errors are recorded on the task so one worker can never sink the batch.
+
+    const isAbortError = (error) => /aborted|cancelled|canceled/i.test(String(error?.message ?? error));
+
+    // A drained queue rejects the queued promise. That is cancellation, not a
+    // failure: letting it escape Promise.all would sink the whole batch and
+    // lose the record of the workers that did run.
     return limiterFor(config)(model, async () => {
       let lastError = null;
+      // Created once per task, not once per attempt: a retry inside the same
+      // worktree keeps the half-finished edits the previous attempt made. A
+      // fresh worktree per attempt would also leak one directory per retry.
+      let worktree;
+      if (role.isolateWorktree) {
+        worktree = await driver.createWorktree({ label: `${batch.id}-${index}` });
+      }
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (cancelled || controller.signal.aborted) {
-          return { ...task, status: "cancelled", error: "cancelled", attempts: attempt - 1 };
+          return { ...task, worktree, status: "cancelled", error: "cancelled", attempts: attempt - 1 };
         }
 
-        let worktree;
         let sessionID;
         try {
-          if (role.isolateWorktree) {
-            worktree = await driver.createWorktree({ label: `${batch.id}-${index}` });
-          }
-
           sessionID = await driver.createSession({
             title: `aegisSwarm:${batch.id}:${task.title}`,
             agent: role.agent,
@@ -167,6 +174,10 @@ export function createEngine({ driver, storage, log = () => {} }) {
         } catch (error) {
           running.delete(taskID);
           lastError = String(error?.message ?? error);
+          // An interrupt is not a failure and must not be retried.
+          if (isAbortError(lastError) || cancelled || controller.signal.aborted) {
+            return { ...task, sessionID, worktree, status: "cancelled", error: "cancelled", attempts: attempt };
+          }
           if (!isRetryable(lastError) || attempt === maxAttempts) {
             return { ...task, sessionID, worktree, status: "failed", error: lastError, attempts: attempt };
           }
@@ -180,7 +191,13 @@ export function createEngine({ driver, storage, log = () => {} }) {
         await delay(backoff, controller.signal);
       }
 
+      if (cancelled || controller.signal.aborted) {
+        return { ...task, status: "cancelled", error: "cancelled", attempts: maxAttempts };
+      }
       return { ...task, status: "failed", error: lastError ?? "unknown failure", attempts: maxAttempts };
+    }).catch((error) => {
+      // The limiter rejected before the job ran (drain, shutdown, config swap).
+      return { ...task, status: "cancelled", error: String(error?.message ?? error), attempts: 0 };
     });
   }
 
@@ -294,11 +311,16 @@ export function createEngine({ driver, storage, log = () => {} }) {
 
     batch.tasks = results;
     batch.finishedAt = Date.now();
-    batch.status = results.every((r) => r.status === "succeeded")
-      ? "succeeded"
-      : results.some((r) => r.status === "succeeded")
-        ? "partial"
-        : "failed";
+    const succeeded = results.filter((r) => r.status === "succeeded").length;
+    const cancelledCount = results.filter((r) => r.status === "cancelled").length;
+    batch.status =
+      succeeded === results.length
+        ? "succeeded"
+        : succeeded > 0
+          ? "partial"
+          : cancelledCount === results.length
+            ? "cancelled"
+            : "failed";
     emit({ type: "batch", phase: "finish", batch });
     await persist(config, batch);
     return batch;
@@ -333,10 +355,29 @@ export function createEngine({ driver, storage, log = () => {} }) {
     }
   }
 
+  /**
+   * Read every batch entry, following `next` cursors.
+   *
+   * `scan` is paginated, so a single call with a high limit is not "all of it":
+   * a store with more records than one page silently hid the excess from both
+   * pruning and listing.
+   */
+  async function scanAllBatches() {
+    const entries = [];
+    let after;
+    for (let page = 0; page < 200; page++) {
+      const result = await storage.scan({ prefix: "batch:", limit: 200, ...(after ? { after } : {}) });
+      const pageEntries = result?.entries ?? [];
+      entries.push(...pageEntries);
+      if (!result?.next || pageEntries.length === 0) break;
+      after = result.next;
+    }
+    return entries;
+  }
+
   async function pruneBatches(keep) {
     if (!storage) return;
-    const page = await storage.scan({ prefix: "batch:", limit: 500 });
-    const entries = [...(page.entries ?? [])].sort(
+    const entries = (await scanAllBatches()).sort(
       (a, b) => (b.value?.finishedAt ?? 0) - (a.value?.finishedAt ?? 0),
     );
     for (const entry of entries.slice(keep)) await storage.remove(entry.key).catch(() => {});
@@ -344,8 +385,7 @@ export function createEngine({ driver, storage, log = () => {} }) {
 
   async function listBatches(limit = 10) {
     if (!storage) return [];
-    const page = await storage.scan({ prefix: "batch:", limit: 500 });
-    return [...(page.entries ?? [])]
+    return (await scanAllBatches())
       .map((entry) => normalizeBatch(entry.value))
       .filter(Boolean)
       .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))

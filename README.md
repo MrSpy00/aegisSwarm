@@ -183,8 +183,10 @@ Tüm anahtarlar, sınırlar ve örnekler için [docs/configuration.md](docs/conf
 - **Global sınır** her zaman uygulanır. Sağlayıcı sınırına takılan bir iş kuyruğun başını tıkamaz; arkasındaki işler koşmaya devam eder.
 - **Yeniden deneme** yalnızca geçici hatalarda olur: zaman aşımı, ağ hatası, 429, 5xx. Kimlik doğrulama, kota ve "model planda yok" hataları kalıcı sayılır ve tekrar denenmez.
 - **Zaman aşımı** işçi başına ayrıdır ve iptal sinyaliyle birlikte çalışır.
-- **İptal** koşan oturumları keser ve kuyruğu boşaltır.
+- **İptal** koşan oturumları keser ve kuyruğu boşaltır. İptal edilen işçiler `cancelled` işaretlenir, `failed` değil: iş yapılmadı, yapılmaya çalışılıp başarısız olmadı. Hiçbir işçi bitmediyse parti de `cancelled` olur. Bir kısmı bittiyse `partial`.
 - **Tek işçi hatası** partiyi çökertmez; o görev `failed` işaretlenir, diğerleri devam eder.
+
+Parti durumları: `succeeded` (hepsi bitti), `partial` (bir kısmı bitti), `failed` (hiçbiri bitmedi), `cancelled` (iptal edildi), `blocked` (dosya çakışması, hiç koşmadı).
 
 ### Dosya sahipliği
 
@@ -195,7 +197,7 @@ Kapatmak için `enforceFileOwnership: false`. Çakışmayı görmezden gelmek ye
 ### Testler
 
 ```powershell
-npm test                              # 41 birim testi, canlı servise dokunmaz
+npm test                              # 46 birim testi, canlı servise dokunmaz
 npm run smoke                         # MCP bağlantısı ve araç listesi
 node scripts/live-test.mjs <dizin>    # gerçek swarm, iki dosya
 node scripts/live-test2.mjs planner <dizin>
@@ -227,7 +229,7 @@ Depo: https://github.com/MrSpy00/aegisSwarm
 
 1) Depoyu klonla: X:\path\to\aegisSwarm (kendi uygun dizinine)
 2) Node sürümünü kontrol et: node -v  (20.11 veya üstü gerekli)
-3) npm test çalıştır. Beklenen: 41 test, 41 geçti, 0 başarısız.
+3) npm test çalıştır. Beklenen: 46 test, 46 geçti, 0 başarısız.
    Geçmezse kuruluma devam etme; çıktıyı bana göster.
 4) node scripts/install.mjs çalıştır. Sonunda beş "ok" satırı görmelisin:
    plugin, config, swarm config, core, mcp
@@ -436,8 +438,10 @@ Every key, bound and example lives in [docs/configuration.md](docs/configuration
 - **The global cap** always applies. A job blocked by a provider cap never stalls the head of the queue; jobs behind it keep running.
 - **Retries** happen only for transient errors: timeout, network failure, 429, 5xx. Auth, quota and "model not in plan" failures are permanent and are not retried.
 - **Timeouts** are per worker and honour the cancellation signal.
-- **Cancel** interrupts running sessions and drains the queue.
+- **Cancel** interrupts running sessions and drains the queue. Interrupted workers are marked `cancelled`, not `failed`: the work was not done, it was not attempted and broken. With every worker cancelled the batch is `cancelled` too; with some finished it is `partial`.
 - **One worker failing** does not sink the batch; that task is marked `failed` and the rest continue.
+
+Batch states: `succeeded` (all finished), `partial` (some finished), `failed` (none finished), `cancelled` (interrupted), `blocked` (file conflict, nothing ran).
 
 ### File ownership
 
@@ -448,7 +452,7 @@ Turn it off with `enforceFileOwnership: false`. Rather than ignoring the conflic
 ### Tests
 
 ```powershell
-npm test                              # 41 unit tests, no live service
+npm test                              # 46 unit tests, no live service
 npm run smoke                         # MCP connection and tool list
 node scripts/live-test.mjs <dir>      # real swarm, two files
 node scripts/live-test2.mjs planner <dir>
@@ -481,7 +485,7 @@ Repo: https://github.com/MrSpy00/aegisSwarm
 
 1) Clone to a suitable directory of your choice.
 2) Check Node: node -v  (20.11 or newer is required)
-3) Run npm test. Expected: 41 tests, 41 passed, 0 failed.
+3) Run npm test. Expected: 46 tests, 46 passed, 0 failed.
    If it fails, stop and show me the output.
 4) Run node scripts/install.mjs. You should end with five "ok" lines:
    plugin, config, swarm config, core, mcp

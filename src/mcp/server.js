@@ -1,7 +1,7 @@
 /**
  * aegisSwarm MCP server (stdio, JSON-RPC 2.0).
  *
- * Any MCP client — OpenCode, Claude Code, Cursor, Codex, Gemini CLI — can run a
+ * Any MCP client (OpenCode, Claude Code, Cursor, Codex, Gemini CLI) can run a
  * swarm through this process. It talks to the local OpenCode service over HTTP,
  * so the workers run inside the same service the rest of the tooling uses.
  *
@@ -403,7 +403,7 @@ async function handleTool(name, args) {
         ...Object.entries(status.roles).map(([role, value]) => `  ${role}: agent=${value.agent} model=${value.model}`),
         "",
         `running (${status.running.length}):`,
-        ...(status.running.length ? status.running.map((r) => `  ${r.taskID} — ${r.seconds}s`) : ["  none"]),
+        ...(status.running.length ? status.running.map((r) => `  ${r.taskID} - ${r.seconds}s`) : ["  none"]),
       ].join("\n");
     }
     case "aegisSwarm_batches": {
@@ -412,7 +412,7 @@ async function handleTool(name, args) {
       return batches
         .map(
           (batch) =>
-            `${batch.id} — ${batch.status}, ${batch.tasks?.length ?? 0} tasks, ${new Date(
+            `${batch.id} - ${batch.status}, ${batch.tasks?.length ?? 0} tasks, ${new Date(
               batch.finishedAt ?? batch.startedAt ?? 0,
             ).toISOString()}`,
         )

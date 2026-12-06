@@ -106,11 +106,12 @@ export function makeLimiter(globalCap, providerCaps = {}, onChange) {
 export function withDeadline(promise, ms, label, signal) {
   if (!Number.isFinite(ms) || ms <= 0) return promise;
 
+  // No unref: the deadline timer is itself awaited work. Unref'd, a process
+  // whose only pending handle is this timer exits instead of timing out.
   let timer;
   const guards = [
     new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`timeout after ${ms}ms: ${label}`)), ms);
-      timer.unref?.();
     }),
   ];
 
@@ -126,12 +127,13 @@ export function withDeadline(promise, ms, label, signal) {
   return Promise.race([promise, ...guards]).finally(() => clearTimeout(timer));
 }
 
-/** Sleep that resolves early when the signal aborts. */
+/** Sleep that resolves early when the signal aborts. Already aborted means no wait. */
 export function delay(ms, signal) {
+  if (signal?.aborted) return Promise.resolve();
   if (!Number.isFinite(ms) || ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
+    // No unref for the same reason as withDeadline: this timer is the awaited work.
     const timer = setTimeout(done, ms);
-    timer.unref?.();
     function done() {
       clearTimeout(timer);
       signal?.removeEventListener("abort", done);

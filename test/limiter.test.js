@@ -126,3 +126,13 @@ test("delay resolves early when aborted", async () => {
   await pending;
   assert.ok(Date.now() - started < 1000);
 });
+
+test("delay returns immediately for an already aborted signal", async () => {
+  // Before the fix the listener was added after the abort had already fired, so
+  // a cancel during a retry backoff still waited the full delay.
+  const controller = new AbortController();
+  controller.abort();
+  const started = Date.now();
+  await delay(30_000, controller.signal);
+  assert.ok(Date.now() - started < 100, `waited ${Date.now() - started}ms`);
+});

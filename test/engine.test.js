@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createEngine } from "../src/core/engine.js";
 import { loadConfig } from "../src/core/config.js";
 
@@ -46,6 +49,7 @@ function makeFakeDriver(script = {}) {
       return script.files ?? [];
     },
     async createWorktree({ label }) {
+      calls.createWorktree = (calls.createWorktree ?? 0) + 1;
       return `/tmp/wt-${label}`;
     },
     async removeWorktree() {},
@@ -70,6 +74,36 @@ function memoryStorage() {
       return {
         entries: [...map.entries()].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
       };
+    },
+  };
+}
+
+/**
+ * Storage with real pagination semantics: `limit` truncates and `next` points at
+ * the last key returned. The plain memoryStorage above returns everything, which
+ * hid the fact that pruning used to go blind past one page.
+ */
+function pagedStorage() {
+  const map = new Map();
+  return {
+    map,
+    async get(key) {
+      return map.get(key);
+    },
+    async set(key, value) {
+      map.set(key, value);
+    },
+    async remove(key) {
+      map.delete(key);
+    },
+    async scan({ prefix = "", after, limit = 100 } = {}) {
+      const all = [...map.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      const start = after ? all.findIndex(([key]) => key === after) + 1 : 0;
+      const slice = all.slice(start, start + limit);
+      const next = start + limit < all.length ? all[start + limit - 1][0] : undefined;
+      return { entries: slice.map(([key, value]) => ({ key, value })), next };
     },
   };
 }
@@ -215,7 +249,122 @@ test("cancel interrupts live workers", async () => {
 
   const batch = await pending;
   assert.ok(interrupted >= 1);
-  assert.equal(batch.status, "failed");
+  assert.equal(batch.status, "cancelled");
+  assert.ok(batch.tasks.every((t) => t.status === "cancelled"));
+});
+
+test("cancelling with more workers than the cap still resolves the batch", async () => {
+  // A drained queue rejects the queued job's promise. Before the fix that
+  // rejection escaped Promise.all and the whole batch threw, losing the record.
+  const driver = makeFakeDriver({ runPrompt: () => new Promise(() => {}) });
+  const engine = createEngine({ driver, storage: memoryStorage() });
+
+  // maxConcurrency is 3, so the last two of five workers sit in the queue.
+  const pending = engine.run({
+    task: "queued",
+    plan: Array.from({ length: 5 }, (_, i) => ({
+      role: "coder",
+      title: `t${i}`,
+      prompt: "never settles",
+      files: [`f${i}`],
+    })),
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(engine.status().limits.queued, 2, "two workers waited in the queue");
+
+  await engine.cancel();
+  const batch = await pending;
+
+  assert.equal(batch.status, "cancelled");
+  assert.equal(batch.tasks.length, 5);
+  assert.ok(batch.tasks.every((t) => t.status === "cancelled"));
+});
+
+test("status() reports queued workers separately from running ones", async () => {
+  const driver = makeFakeDriver({ runPrompt: () => new Promise(() => {}) });
+  const engine = createEngine({ driver, storage: memoryStorage() });
+
+  const pending = engine.run({
+    task: "queue shape",
+    plan: Array.from({ length: 5 }, (_, i) => ({
+      role: "coder",
+      title: `t${i}`,
+      prompt: "never settles",
+      files: [`g${i}`],
+    })),
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const limits = engine.status().limits;
+  assert.equal(limits.active, 3);
+  assert.equal(limits.queued, 2);
+
+  await engine.cancel();
+  await pending;
+});
+
+test("worktree isolation creates one worktree per task, not per attempt", async () => {
+  // A retry used to create a fresh worktree, leaking one directory per retry and
+  // discarding the edits the first attempt already made in it.
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-wt-${Date.now()}.json`);
+  writeFileSync(cfgPath, JSON.stringify({ enabled: true, isolateWorktrees: true, maxRetries: 1 }));
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    const driver = makeFakeDriver({
+      runPrompt: ({ call }) => (call === 1 ? { text: "", error: "fetch failed" } : { text: "recovered" }),
+    });
+    const engine = createEngine({ driver, storage: memoryStorage() });
+
+    const batch = await engine.run({
+      task: "retry inside one worktree",
+      plan: [{ role: "coder", title: "t", prompt: "p", files: [] }],
+      roles: ["coder"],
+    });
+
+    assert.equal(driver.calls.createWorktree, 1, "one worktree for both attempts");
+    assert.equal(batch.tasks[0].attempts, 2);
+    assert.equal(batch.tasks[0].status, "succeeded");
+    assert.ok(batch.tasks[0].worktree);
+    assert.equal(driver.sessions[0].directory, driver.sessions[1].directory, "both attempts share the worktree");
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
+});
+
+test("pruning reaches past one storage page", async () => {
+  // scan() caps at one page. Pruning used to read a single page of 500 and stop,
+  // so a store with more records kept everything beyond the first page forever.
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-prune-${Date.now()}.json`);
+  writeFileSync(cfgPath, JSON.stringify({ enabled: true, keepBatches: 3, maxConcurrency: 1 }));
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    const storage = pagedStorage();
+    for (let i = 0; i < 700; i++) {
+      storage.map.set(`batch:old${String(i).padStart(4, "0")}`, {
+        id: `old${i}`,
+        finishedAt: i,
+        status: "succeeded",
+        tasks: [],
+      });
+    }
+
+    const engine = createEngine({ driver: makeFakeDriver(), storage });
+    await engine.run({ task: "x", plan: [{ role: "coder", title: "t", prompt: "p", files: [] }] });
+
+    const left = [...storage.map.keys()].filter((k) => k.startsWith("batch:"));
+    assert.equal(left.length, 3, `expected 3 records, found ${left.length}`);
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
 });
 
 test("batches are persisted and pruned", async () => {

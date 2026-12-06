@@ -63,17 +63,21 @@ export function renderBatch(batch, { maxCharsPerWorker = 6000 } = {}) {
     : "running";
   const ok = batch.tasks.filter((t) => t.status === "succeeded").length;
   const failed = batch.tasks.filter((t) => t.status === "failed").length;
+  const cancelledCount = batch.tasks.filter((t) => t.status === "cancelled").length;
 
   lines.push(
     `aegisSwarm ${batch.id}: ${ok}/${batch.tasks.length} succeeded${
       failed ? `, ${failed} failed` : ""
-    } in ${duration}`,
+    }${cancelledCount ? `, ${cancelledCount} cancelled` : ""} in ${duration}`,
   );
   if (batch.planSource) lines.push(`plan: ${batch.planSource}`);
+  if (batch.status === "cancelled") {
+    lines.push("", "CANCELLED: interrupted before the workers finished. Files a worker wrote before the interrupt may remain.");
+  }
   if (batch.status === "blocked" && batch.conflicts?.length) {
     lines.push("", "BLOCKED: file ownership overlaps, nothing was run");
     for (const conflict of batch.conflicts) {
-      lines.push(`  ${conflict.file}${conflict.overlapsWith !== conflict.file ? ` vs ${conflict.overlapsWith}` : ""} — ${conflict.tasks.join(", ")}`);
+      lines.push(`  ${conflict.file}${conflict.overlapsWith !== conflict.file ? ` vs ${conflict.overlapsWith}` : ""} - ${conflict.tasks.join(", ")}`);
     }
     lines.push("", "Give each subtask disjoint files, or set enforceFileOwnership:false to override.");
   }
@@ -87,7 +91,9 @@ export function renderBatch(batch, { maxCharsPerWorker = 6000 } = {}) {
     if (task.diff?.length) lines.push(`files: ${task.diff.join(", ")}`);
     lines.push("");
 
-    if (task.error) {
+    if (task.status === "cancelled") {
+      lines.push("CANCELLED: interrupted before this worker finished.");
+    } else if (task.error) {
       lines.push(`FAILED: ${task.error}`);
     } else if (task.text) {
       const body =

@@ -81,6 +81,17 @@ Sürüm düşürme ve dokümantasyon turunda API şekilleri yeniden denetlendi:
 14. **MCP worktree silme rotası yanlıştı.** `POST /api/worktree/remove` 404 veriyor; gerçek rota `DELETE /api/worktree`. Canlı doğrulandı: 404 → 400 "directory unavailable" (doğru hata, doğru rota).
 15. **Plugin varsayılan modeli yanlış seçiyordu.** `model.list()[0]` listenin alfabetik ilkini verir (`tinsel-alpha-free`), kullanıcının seçtiği modeli değil. `model.default()` doğru cevabı verir. Bu, `model: null` bırakılan her rolü etkiliyordu.
 
+### Üçüncü turda bulunan hatalar
+
+Sürüm ve dil turundan sonra "kesin hatasız mı" sorusu üzerine iptal, zaman aşımı, worktree ve kalıcılık yolları tek tek test edildi:
+
+16. **Kuyruktaki iş drain edilince parti çöküyordu.** `cancel()` kuyruğu boşaltınca kuyrukta bekleyen işin promise'ı reddediliyordu. Motor bu reddi yakalamıyordu; `Promise.all` patlıyor, `run()` hata fırlatıyor ve o ana kadar koşan işçilerin kaydı hiç yazılmıyordu. 5 işçi / sınır 3 ile üretildi: `run()` "cancelled" fırlatıyordu. Artık limiter reddi `cancelled` görev sonucuna çevriliyor.
+17. **İptal edilen iş `failed` sayılıyordu.** Oturum iptal edilince gelen hata `isAbortable` kontrolünden geçmiyordu, üstelik yeniden denenebilir sayılıp `maxRetries` kadar tekrar deneniyordu. Artık iptal ayrı bir durum: `cancelled`, tekrar denemez.
+18. **İptal, geri çekilme beklemesini kesmiyordu.** `delay(ms, signal)` sinyali sonradan dinliyordu; sinyal zaten abort edilmişse listener hiç tetiklenmiyor ve bekleme sonuna kadar sürüyordu. Ölçüm: 2174 ms. Düzeltmeden sonra 160 ms.
+19. **`delay` ve `withDeadline` timer'ları `unref()` ediyordu.** Bekleyen tek şey o timer'sa Node süreci hiç beklemeden çıkıyordu. 300 ms'lik bir `delay` 300 ms beklemiyordu; süreç "unsettled top-level await" ile düşüyordu. Zaman aşımı ve yeniden deneme yolları fiilen çalışmıyordu.
+20. **Worktree her denemede yeniden açılıyordu.** `createWorktree` deneme döngüsünün içindeydi: bir yeniden deneme hem önceki denemenin yarım düzenlemelerini atıyor hem de diske bir worktree daha bırakıyordu. Artık görev başına bir worktree, iki deneme de aynı dizinde.
+21. **Pruning tek sayfada körleşiyordu.** `scan({ limit: 500 })` tek çağrıyla okunuyordu. 500'den fazla parti birikince `keepBatches` sınırı hiç uygulanmıyordu. Ölçüm: 700 kayıt, `keepBatches: 5`, temizlikten sonra 206 kayıt kaldı. Artık `next` imleci takip edilerek tüm sayfalar okunuyor; aynı senaryo 5 kayıt bırakıyor.
+
 ### Tasarım kararları ve gerekçeleri
 
 #### Çekirdek taşımadan bağımsız
@@ -111,11 +122,11 @@ Proje `0.1` olarak yayınlanır: ilk çalışan sürüm. Semver ayrıntısı (`0
 
 #### Birim testleri
 
-41 test, sahte driver ile. Planlama, ayrıştırma, dosya sahipliği, eşzamanlılık, yeniden deneme, iptal, kalıcılık, geriye dönük şema uyumluluğu. Canlı servise dokunmaz, token harcamaz.
+46 test, sahte driver ile. Planlama, ayrıştırma, dosya sahipliği, eşzamanlılık, yeniden deneme, iptal, kalıcılık, geriye dönük şema uyumluluğu. Canlı servise dokunmaz, token harcamaz.
 
 ```
-ℹ tests 41
-ℹ pass 41
+ℹ tests 46
+ℹ pass 46
 ℹ fail 0
 ```
 
@@ -220,6 +231,17 @@ API shapes were re-audited during the version and documentation pass:
 14. **The MCP worktree delete route was wrong.** `POST /api/worktree/remove` returns 404; the real route is `DELETE /api/worktree`. Verified live: 404 → 400 "directory unavailable" (correct error, correct route).
 15. **The plugin picked the wrong default model.** `model.list()[0]` returns the alphabetical first entry (`tinsel-alpha-free`), not the user's selection. `model.default()` returns the right answer. This affected every role left at `model: null`.
 
+### Bugs found in the third pass
+
+After the version and language pass, the question "is it definitely free of bugs?" led to testing cancellation, timeouts, worktrees and persistence one by one:
+
+16. **Draining the queue sank the batch.** When `cancel()` drained the queue it rejected the queued jobs' promises. The engine did not catch that rejection; `Promise.all` threw, `run()` rejected, and the record of every worker that had already run was never written. Reproduced with 5 workers at cap 3: `run()` threw "cancelled". A limiter rejection now becomes a `cancelled` task result.
+17. **Cancelled work was counted as `failed`.** The error from an interrupted session skipped the abort check and was even treated as retryable, so it retried up to `maxRetries`. Cancellation is now its own state: `cancelled`, not retried.
+18. **Cancel did not interrupt a retry backoff.** `delay(ms, signal)` attached its listener after the abort could already have fired, so an already-aborted signal was missed and the wait ran to completion. Measured 2174 ms; 160 ms after the fix.
+19. **`delay` and `withDeadline` unref'd their timers.** When that timer was the only pending handle, Node exited without waiting. A 300 ms `delay` did not take 300 ms; the process died with "unsettled top-level await". Timeout and retry were effectively dead paths.
+20. **A worktree was recreated on every attempt.** `createWorktree` sat inside the attempt loop, so a retry both discarded the edits the previous attempt had made and left another directory on disk. Now one worktree per task, shared by both attempts.
+21. **Pruning went blind past one page.** `scan({ limit: 500 })` was called once. With more than 500 batches stored, `keepBatches` never applied. Measured: 700 records with `keepBatches: 5` left 206 behind. The cursor is now followed through every page; the same scenario leaves 5.
+
 ### Design decisions and their reasons
 
 #### The core is transport-agnostic
@@ -250,11 +272,11 @@ The project ships as `0.1`: the first working release. Not the semver detail (`0
 
 #### Unit tests
 
-41 tests against a fake driver. Planning, parsing, file ownership, concurrency, retries, cancellation, persistence, backward-compatible schema reads. No live service, no tokens.
+46 tests against a fake driver. Planning, parsing, file ownership, concurrency, retries, cancellation, persistence, backward-compatible schema reads. No live service, no tokens.
 
 ```
-ℹ tests 41
-ℹ pass 41
+ℹ tests 46
+ℹ pass 46
 ℹ fail 0
 ```
 

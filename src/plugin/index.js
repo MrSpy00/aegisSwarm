@@ -230,14 +230,14 @@ export default Plugin.define({
             "",
             `running (${status.running.length}):`,
             ...(status.running.length
-              ? status.running.map((r) => `  ${r.taskID} — ${r.seconds}s`)
+              ? status.running.map((r) => `  ${r.taskID} - ${r.seconds}s`)
               : ["  none"]),
             "",
             "recent batches:",
             ...(recent.length
               ? recent.map(
                   (b) =>
-                    `  ${b.id} — ${b.status}, ${b.tasks?.length ?? 0} tasks, ${new Date(
+                    `  ${b.id} - ${b.status}, ${b.tasks?.length ?? 0} tasks, ${new Date(
                       b.finishedAt ?? b.startedAt ?? 0,
                     ).toISOString()}`,
                 )
