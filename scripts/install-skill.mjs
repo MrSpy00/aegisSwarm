@@ -15,6 +15,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -85,6 +86,31 @@ function copyTree(from, to) {
   }
 }
 
+/** Byte-compare two directory trees, ignoring nothing. */
+function sameTree(a, b) {
+  let left;
+  let right;
+  try {
+    left = readdirSync(a, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name));
+    right = readdirSync(b, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name));
+  } catch {
+    return false;
+  }
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i].name !== right[i].name) return false;
+    if (left[i].isDirectory() !== right[i].isDirectory()) return false;
+    const nextA = join(a, left[i].name);
+    const nextB = join(b, right[i].name);
+    if (left[i].isDirectory()) {
+      if (!sameTree(nextA, nextB)) return false;
+    } else if (!readFileSync(nextA).equals(readFileSync(nextB))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------- canonical
 
 if (!existsSync(join(source, "SKILL.md"))) {
@@ -102,7 +128,17 @@ function isSameAsCanonical(path) {
 }
 
 if (existsSync(centralTarget)) {
-  say("present", centralTarget);
+  // The canonical copy is a real directory, so it does not follow repo edits on
+  // its own. Sync it when the content differs; the client links pick it up.
+  if (sameTree(source, centralTarget)) {
+    say("present", centralTarget);
+  } else {
+    say("update", `${centralTarget} (content changed)`);
+    if (!dryRun) {
+      rmSync(centralTarget, { recursive: true, force: true });
+      copyTree(source, centralTarget);
+    }
+  }
 } else {
   say("create", centralTarget);
   if (!dryRun) copyTree(source, centralTarget);
