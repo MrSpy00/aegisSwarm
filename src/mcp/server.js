@@ -353,7 +353,9 @@ async function handleTool(name, args) {
       lines.push("", `models available: ${available.size}`);
       for (const [role, value] of Object.entries(config.roles)) {
         if (!value.model) continue;
-        lines.push(`  ${available.has(value.model) ? "ok  " : "FAIL"} ${role} -> ${value.model}`);
+        lines.push(
+          `  ${available.size === 0 || available.has(value.model) ? "ok  " : "FAIL"} ${role} -> ${value.model}`,
+        );
       }
       const agents = await client.call("get", "/api/agent");
       const ids = new Set((agents?.data ?? []).map((a) => a.id));

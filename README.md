@@ -81,6 +81,8 @@ Kurulumdan sonra yeniden başlatma gerekmez; OpenCode yapılandırmayı kendisi 
 
 Görev planner'a gider, plan işçilere dağıtılır, rapor sohbete düşer.
 
+Çalışma sırasında plan, her işçinin başlangıcı/bitişi, yeniden denemeler ve 45 saniyelik nabız sohbete `synthetic` mesaj olarak düşer; bunlar bir model turu açmaz. `/swarm` aynı komutun kısaltmasıdır. `aegisSwarm_run` tool çağrısı canlı ilerlemeyi tool metadata'sında gösterir; çağrıyı durdurmak partiyi iptal eder.
+
 #### Araçlar
 
 | Araç | Ne yapar |
@@ -352,6 +354,8 @@ No restart is needed after install; OpenCode reloads its configuration itself. `
 ```
 
 The task goes to the planner, the plan is spread across workers, the report lands in the chat.
+
+While it runs, the plan, each worker's start/finish, retries and a 45-second heartbeat land in the chat as `synthetic` messages; they do not start a model turn. `/swarm` is an alias for the same command. The `aegisSwarm_run` tool shows live progress in the tool-call metadata, and stopping the call cancels the batch.
 
 #### Tools
 

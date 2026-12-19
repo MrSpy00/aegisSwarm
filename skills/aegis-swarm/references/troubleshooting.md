@@ -25,6 +25,12 @@ Seçili model sağlayıcı planında yok. Bu kalıcı bir hatadır, tekrar denen
 
 `aegisSwarm_doctor` çıktısında `role:*` satırlarına bakın. `FAIL` görünen rolün modeli gerçekten kullanılabilir değil. `aegisSwarm.json` içinde o rolü çalışan bir modele çevirin veya `null` bırakıp oturumun varsayılanını kullanın.
 
+### İşçi "plan" ajanında çalışıp dosya yazamıyor
+
+Rolü `plan` ajanına bağlıysa (varsayılan `architect` öyle) o işçi salt-okunurdur: plan dizini dışına dosya yazamaz, raporu dosya yerine metin olarak döner.
+
+Motor artık `plan` ajanına bağlı rolleri planner'a işçi olarak vermez. Ama `plan` parametresiyle elle verirseniz aynı duvara çarparsınız. Yazma işini `build` ajanına bağlı bir role (`coder`) verin.
+
 ### "BLOCKED: file ownership overlaps"
 
 Planner iki alt göreve aynı dosyayı verdi. Bu bir hata değil, koruma.
@@ -65,7 +71,7 @@ Not: 429 yeniden denenebilir sayılır, yani sınır çok yüksekse motor hatay�
 1. `aegisSwarm_cancel` ile kesin.
 2. `timeoutMs` değerinin iş için yeterli olduğundan emin olun. Varsayılan 15 dakika; büyük refactor'lar için artırın.
 
-İptal, koşan oturumları keser ve kuyruğu boşaltır. Yarım kalan dosya değişiklikleri kalabilir; bunları sizin temizlemeniz gerekir.
+İptal, koşan oturumları keser ve kuyruğu boşaltır. Yarım kalan dosya değişiklikleri kalabilir; bunları sizin temizlemeniz gerekir. İşçinin başlattığı alt süreçler (curl, python vb.) otomatik öldürülmez; kontrol edin.
 
 ### Yapılandırma değişikliği etkisiz
 
@@ -136,6 +142,12 @@ The chosen model is not in the provider's plan. This is permanent and is not ret
 
 Look at the `role:*` lines in `aegisSwarm_doctor`. The role showing `FAIL` is genuinely unusable. Point it at a working model in `aegisSwarm.json`, or leave it `null` to use the session default.
 
+### A worker runs under the `plan` agent and cannot write files
+
+A role bound to the `plan` agent (the default `architect`) is read-only: it cannot create files outside the plan directory, so its report comes back as text instead of a file.
+
+The engine no longer offers `plan`-agent roles to the planner as workers. A `plan` you supply yourself can still hit the same wall. Give writing work to a role bound to the `build` agent (`coder`).
+
 ### "BLOCKED: file ownership overlaps"
 
 The planner gave two subtasks the same file. This is protection, not a failure.
@@ -176,7 +188,7 @@ Check the running workers with `aegisSwarm_status`. If one worker has sat there 
 1. Cut it with `aegisSwarm_cancel`.
 2. Make sure `timeoutMs` is enough for the job. Default is 15 minutes; raise it for large refactors.
 
-Cancel interrupts running sessions and drains the queue. Half-finished file changes may remain; cleaning those up is your step.
+Cancel interrupts running sessions and drains the queue. Half-finished file changes may remain; cleaning those up is your step. Child processes a worker started (curl, python, ...) are not killed automatically; check for them.
 
 ### A configuration change has no effect
 

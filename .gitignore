@@ -56,3 +56,6 @@ desktop.ini
 dist/
 build/
 *.tsbuildinfo
+
+# Playwright MCP page snapshots
+.playwright-mcp/

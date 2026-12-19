@@ -17,8 +17,8 @@ No key is required. A missing file means defaults. A malformed file falls back t
 |---|---|---|
 | `enabled` | `true` | `false` iken eklenti hiçbir araç kaydetmez. |
 | `maxConcurrency` | `3` | Aynı anda koşan işçi sayısı, tüm roller toplamı. Üst sınır 64. |
-| `timeoutMs` | `900000` | İşçi başına duvar saati sınırı (ms). Üst sınır 24 saat. |
-| `maxRetries` | `1` | İlk hatadan sonra ek deneme sayısı. Üst sınır 10. |
+| `timeoutMs` | `900000` | İşçi başına duvar saati sınırı (ms). Üst sınır 24 saat. Süre aşımı yeniden denenmez. |
+| `maxRetries` | `1` | İlk hatadan sonra ek deneme sayısı. Üst sınır 10. Yalnızca geçici hatalar (ağ, 429, 5xx) için. |
 | `retryDelayMs` | `2000` | Yeniden deneme tabanı. Her denemede iki katına çıkar. Üst sınır 60 sn. |
 | `isolateWorktrees` | `false` | Her işçiye kendi git worktree'si. |
 | `maxTasks` | `8` | Tek partide en fazla alt görev. Üst sınır 64. |
@@ -26,7 +26,7 @@ No key is required. A missing file means defaults. A malformed file falls back t
 | `enforceFileOwnership` | `true` | Çakışan dosya talebinde partiyi durdur. |
 | `providerConcurrency` | `{}` | Sağlayıcı adı → eşzamanlı iş sınırı. |
 | `roles` | dört rol | Rol tanımları. |
-| `defaultPlan` | `["coder"]` | Hangi rollerin kullanılacağı; boş liste geçersiz. |
+| `defaultPlan` | `["coder"]` | Planner başarısız olduğunda kullanılacak yedek rol; boş liste geçersiz. |
 
 Sayısal değerler sessizce kırpılır: geçersiz, sıfır veya negatif bir değer varsayılana döner. Yükleme hiçbir zaman patlamaz.
 
@@ -61,6 +61,8 @@ Model varyantı desteklenir:
 { "model": "commandcode/deepseek/deepseek-v4.1-flash#default" }
 ```
 
+Model kimliği sağlayıcının listelediği kimlikle birebir eşleşmelidir; `-latest` gibi bir sonek otomatik eklenmez. Gerçek kontrol `aegisSwarm_doctor` rol satırlarıdır.
+
 ### Sağlayıcı sınırları
 
 `providerConcurrency` global sınırın altında ek bir sınır koyar. Sağlayıcının hız sınırını biliyorsanız buraya yazın:
@@ -85,6 +87,8 @@ Sağlayıcı sınırına takılan bir iş kuyruğun başını **tıkamaz**. Moto
 - Biri bir dizini, diğeri o dizinin içindeki dosyayı talep ediyor.
 
 Çakışma bulunursa parti `blocked` olur ve **hiçbir işçi çalışmaz**. Bu bilerek yapılmıştır: yarım kalmış paralel yazma, hiç yazmamaktan daha kötüdür.
+
+Denetim parti içidir; aynı dizinde eşzamanlı iki parti birbirinin dosya taleplerini görmez. Bir parti koşarken aynı dizinde ikincisini başlatmayın.
 
 Kapatmak riski kabul etmek demektir. Alternatif `isolateWorktrees: true`.
 
@@ -199,8 +203,8 @@ Planlama ve yazma ücretli modelde, inceleme ve test ücretsiz modelde. Sağlay�
 |---|---|---|
 | `enabled` | `true` | When `false` the plugin registers no tools. |
 | `maxConcurrency` | `3` | Concurrent workers across all roles. Max 64. |
-| `timeoutMs` | `900000` | Per-worker wall clock limit in ms. Max 24 hours. |
-| `maxRetries` | `1` | Extra attempts after the first failure. Max 10. |
+| `timeoutMs` | `900000` | Per-worker wall clock limit in ms. Max 24 hours. A timeout is not retried. |
+| `maxRetries` | `1` | Extra attempts after the first failure. Max 10. Transient errors only (network, 429, 5xx). |
 | `retryDelayMs` | `2000` | Retry backoff base, doubles each attempt. Max 60 s. |
 | `isolateWorktrees` | `false` | Give every worker its own git worktree. |
 | `maxTasks` | `8` | Ceiling on subtasks per batch. Max 64. |
@@ -208,7 +212,7 @@ Planlama ve yazma ücretli modelde, inceleme ve test ücretsiz modelde. Sağlay�
 | `enforceFileOwnership` | `true` | Stop the batch on overlapping file claims. |
 | `providerConcurrency` | `{}` | Provider name → concurrent job ceiling. |
 | `roles` | four roles | Role definitions. |
-| `defaultPlan` | `["coder"]` | Which roles to use; an empty list is invalid. |
+| `defaultPlan` | `["coder"]` | Fallback role when planning fails; an empty list is invalid. |
 
 Numeric values are clamped silently: an invalid, zero or negative value reverts to the default. Loading never throws.
 
@@ -243,6 +247,8 @@ Model variants are supported:
 { "model": "commandcode/deepseek/deepseek-v4.1-flash#default" }
 ```
 
+A model reference must match the provider's listed ID exactly; a suffix such as `-latest` is not implied. The `aegisSwarm_doctor` role lines are the real check.
+
 ### Provider caps
 
 `providerConcurrency` adds a ceiling below the global one. Put a provider's rate limit here when you know it:
@@ -267,6 +273,8 @@ With `enforceFileOwnership: true` the engine looks for two kinds of conflict:
 - One claims a directory while another claims a file inside it.
 
 On a conflict the batch becomes `blocked` and **no worker runs**. This is deliberate: a half-finished parallel write is worse than no write.
+
+The check is per batch; two batches running in the same directory do not see each other's claims. Do not start a second batch in the same directory while one is running.
 
 Turning it off accepts the risk. The alternative is `isolateWorktrees: true`.
 

@@ -106,7 +106,10 @@ test("withDeadline honours an abort signal", async () => {
 });
 
 test("isRetryable separates transient from permanent failures", () => {
-  assert.equal(isRetryable("timeout after 1000ms: x"), true);
+  // A wall-clock deadline is a task-size verdict: retrying the same budget only
+  // doubles the wait (a real 900s timeout became 1997s with one retry).
+  assert.equal(isRetryable("timeout after 1000ms: x"), false);
+  assert.equal(isRetryable("timed out waiting for upstream"), true);
   assert.equal(isRetryable("fetch failed"), true);
   assert.equal(isRetryable("429 Too Many Requests"), true);
   assert.equal(isRetryable("503 Service Unavailable"), true);

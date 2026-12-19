@@ -68,7 +68,10 @@ export function renderBatch(batch, { maxCharsPerWorker = 6000 } = {}) {
   );
   if (batch.planSource) lines.push(`plan: ${batch.planSource}`);
   if (batch.status === "cancelled") {
-    lines.push("", "CANCELLED: interrupted before the workers finished. Files a worker wrote before the interrupt may remain.");
+    lines.push(
+      "",
+      "CANCELLED: interrupted before the workers finished. Files and processes a worker started may remain.",
+    );
   }
   if (batch.status === "blocked" && batch.conflicts?.length) {
     lines.push("", "BLOCKED: file ownership overlaps, nothing was run");

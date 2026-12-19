@@ -34,6 +34,8 @@ Kullanmayın:
 
 Üçü de aynı çekirdeği kullanır; davranış aynıdır.
 
+`/swarm` aynı komutun kısaltmasıdır. Çalışma sırasında plan, işçi başlangıç/bitişleri ve 45 saniyelik nabız sohbete synthetic mesaj olarak düşer; bunlar model turu açmaz.
+
 ### Planlama
 
 Planner'a bırakıldığında alt görevler otomatik çıkar. Daha iyi sonuç için planı kendiniz verin - özellikle dosya yollarını bildiğinizde.
@@ -156,6 +158,8 @@ Do not use it:
 | MCP `aegisSwarm_run` | When driving from a client outside OpenCode. |
 
 All three use the same core; behaviour is identical.
+
+`/swarm` is an alias for the same command. While it runs, the plan, worker start/finish and a 45-second heartbeat appear in the chat as synthetic messages; they do not start a model turn.
 
 ### Planning
 

@@ -26,6 +26,16 @@ function batchID() {
 }
 
 /**
+ * Roles that can actually write. A role bound to the `plan` agent is read-only:
+ * it is the planner, so handing it an implementation task fails after the full
+ * timeout. Falls back to every role when the config binds them all to `plan`.
+ */
+function writableRoles(config, roles) {
+  const writable = roles.filter((name) => config.roles[name]?.agent !== "plan");
+  return writable.length ? writable : roles;
+}
+
+/**
  * Read a stored batch into the current shape.
  * v1 of the plugin wrote `{ batchID, results: [{ role, sessionID, error }] }`;
  * accept both so upgrading does not lose history.
@@ -110,7 +120,8 @@ export function createEngine({ driver, storage, log = () => {} }) {
     // A drained queue rejects the queued promise. That is cancellation, not a
     // failure: letting it escape Promise.all would sink the whole batch and
     // lose the record of the workers that did run.
-    return limiterFor(config)(model, async () => {
+    const startedAt = Date.now();
+    const result = await limiterFor(config)(model, async () => {
       let lastError = null;
       // Created once per task, not once per attempt: a retry inside the same
       // worktree keeps the half-finished edits the previous attempt made. A
@@ -153,9 +164,18 @@ export function createEngine({ driver, storage, log = () => {} }) {
           });
           emit({ type: "start", taskID, sessionID, role: task.role, title: task.title });
 
-          const promptText = worktree
-            ? `${task.prompt}\n\n[You are working in your own git worktree at ${worktree}. Commit nothing; leave your changes in the working tree.]`
-            : task.prompt;
+          const promptText = [
+            task.prompt,
+            worktree
+              ? `[You are working in your own git worktree at ${worktree}. Commit nothing; leave your changes in the working tree.]`
+              : null,
+            // A worker that starts a download and ends its turn looks successful
+            // while the work is still pending; make synchronous completion part
+            // of every prompt.
+            "[Finish the work in this session. Do not leave background jobs or processes running when you reply. Your reply is the report.]",
+          ]
+            .filter(Boolean)
+            .join("\n\n");
 
           const reply = await withDeadline(
             driver.runPrompt({ sessionID, text: promptText }),
@@ -187,6 +207,9 @@ export function createEngine({ driver, storage, log = () => {} }) {
           }
         } catch (error) {
           running.delete(taskID);
+          // A deadline or transport error leaves the session alive; stop it so a
+          // retry does not open a second session writing the same files.
+          if (sessionID) await driver.interruptSession(sessionID).catch(() => {});
           lastError = String(error?.message ?? error);
           // An interrupt is not a failure and must not be retried.
           if (isAbortError(lastError) || controller.signal.aborted) {
@@ -201,7 +224,7 @@ export function createEngine({ driver, storage, log = () => {} }) {
 
         const backoff = (role.retryDelayMs ?? config.retryDelayMs) * 2 ** (attempt - 1);
         log(`retrying ${taskID} in ${backoff}ms after: ${lastError}`);
-        emit({ type: "retry", taskID, attempt, error: lastError, delay: backoff });
+        emit({ type: "retry", taskID, role: task.role, title: task.title, attempt, error: lastError, delay: backoff });
         await delay(backoff, controller.signal);
       }
 
@@ -215,6 +238,17 @@ export function createEngine({ driver, storage, log = () => {} }) {
     }).finally(() => {
       activeControllers.delete(controller);
     });
+
+    emit({
+      type: "finish",
+      taskID,
+      role: task.role,
+      title: task.title,
+      status: result.status,
+      attempts: result.attempts ?? 0,
+      seconds: Math.round((Date.now() - startedAt) / 1000),
+    });
+    return result;
   }
 
   /**
@@ -226,21 +260,22 @@ export function createEngine({ driver, storage, log = () => {} }) {
    */
   async function planBatch({ task, roles, config, directory }) {
     const plannerRole = resolveRole(config, "architect");
-    const fallbackRole = roles[0] ?? config.defaultPlan[0];
+    const workers = writableRoles(config, roles);
+    const fallbackRole = config.defaultPlan?.find((name) => workers.includes(name)) ?? workers[0];
 
-    if (!plannerRole || roles.length === 1) {
+    if (!plannerRole || workers.length === 1) {
       return { tasks: fallbackPlan({ task, role: fallbackRole }), conflicts: [], source: "single role" };
     }
 
     const model = parseModel(plannerRole.model) ?? (await driver.defaultModel());
-    try {
-      const reply = await withDeadline(
+    const ask = () =>
+      withDeadline(
         driver.generateText({
           model,
           directory,
           prompt: plannerPrompt({
             task,
-            roles,
+            roles: workers,
             maxTasks: config.maxTasks,
             enforceFileOwnership: config.enforceFileOwnership,
           }),
@@ -249,8 +284,21 @@ export function createEngine({ driver, storage, log = () => {} }) {
         "planner",
       );
 
+    try {
+      let reply;
+      try {
+        reply = await ask();
+      } catch (error) {
+        // The service's model registry can be mid-refresh: a model that is
+        // listed a second later fails with "Model not found". One short retry
+        // beats silently degrading the batch to a single fallback task.
+        if (!/model not found/i.test(String(error?.message ?? error))) throw error;
+        await delay(1500);
+        reply = await ask();
+      }
+
       const parsed = parsePlan(reply.text, {
-        roles,
+        roles: workers,
         maxTasks: config.maxTasks,
         enforceFileOwnership: config.enforceFileOwnership,
       });
@@ -290,7 +338,7 @@ export function createEngine({ driver, storage, log = () => {} }) {
         .filter((item) => item && typeof item.prompt === "string" && item.prompt.trim())
         .slice(0, config.maxTasks)
         .map((item, index) => ({
-          role: allowed.includes(item.role) ? item.role : allowed[0],
+          role: allowed.includes(item.role) ? item.role : writableRoles(config, allowed)[0],
           title: String(item.title ?? `task ${index + 1}`).slice(0, 80),
           prompt: item.prompt,
           files: Array.isArray(item.files) ? item.files : [],
@@ -305,6 +353,8 @@ export function createEngine({ driver, storage, log = () => {} }) {
     } else {
       planned = await planBatch({ task, roles: allowed, config, directory });
     }
+
+    emit({ type: "plan", source: planned.source, tasks: planned.tasks.length, conflicts: planned.conflicts.length });
 
     if (planned.conflicts.length) {
       batch.status = "blocked";

@@ -123,8 +123,33 @@ test("run executes a caller-supplied plan and reports success", async () => {
   assert.equal(batch.status, "succeeded");
   assert.equal(batch.tasks.length, 2);
   assert.equal(driver.calls.createSession, 2);
-  assert.deepEqual(batch.tasks.map((t) => t.text).sort(), ["echo:write a", "echo:write b"]);
+  assert.ok(batch.tasks.every((t) => t.text.startsWith("echo:write")));
+  assert.ok(batch.tasks.every((t) => t.text.includes("Do not leave background jobs")));
   assert.equal(batch.planSource, "caller");
+});
+
+test("emits a plan event and one finish event per task", async () => {
+  const driver = makeFakeDriver({ runPrompt: () => ({ text: "done" }) });
+  const engine = createEngine({ driver, storage: memoryStorage() });
+  const events = [];
+  engine.onChange((event) => events.push(event));
+
+  const batch = await engine.run({
+    task: "events",
+    plan: [
+      { role: "coder", title: "a", prompt: "p", files: ["a.txt"] },
+      { role: "coder", title: "b", prompt: "p", files: ["b.txt"] },
+    ],
+  });
+
+  assert.equal(batch.status, "succeeded");
+  const plan = events.find((event) => event.type === "plan");
+  assert.equal(plan?.tasks, 2);
+  assert.equal(plan?.source, "caller");
+  const finished = events.filter((event) => event.type === "finish");
+  assert.equal(finished.length, 2);
+  assert.ok(finished.every((event) => event.status === "succeeded"));
+  assert.ok(finished.every((event) => typeof event.seconds === "number"));
 });
 
 test("run blocks the whole batch when two subtasks claim the same file", async () => {
@@ -190,6 +215,36 @@ test("run falls back to one task when the planner call throws", async () => {
   assert.equal(batch.tasks.length, 1);
 });
 
+test("planner failure falls back to the default worker role, not the architect", async () => {
+  // With no caller roles the fallback used to take roles[0], which is architect
+  // in the default map; the plan agent was then asked to do the work.
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-fallback-${Date.now()}.json`);
+  writeFileSync(cfgPath, JSON.stringify({ enabled: true, maxRetries: 0 }));
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    const driver = makeFakeDriver({
+      generateText: () => {
+        throw new Error("planner down");
+      },
+      runPrompt: () => ({ text: "done" }),
+    });
+    const engine = createEngine({ driver, storage: memoryStorage() });
+
+    const batch = await engine.run({ task: "solo work" });
+
+    assert.equal(batch.planSource, "fallback");
+    assert.equal(batch.tasks.length, 1);
+    assert.equal(batch.tasks[0].role, "coder");
+    assert.equal(driver.sessions[0].agent, "build");
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
+});
+
 test("a failing worker is retried and then reported without sinking the batch", async () => {
   let attempt = 0;
   const driver = makeFakeDriver({
@@ -228,6 +283,120 @@ test("a permanent error is not retried", async () => {
   assert.equal(batch.status, "failed");
   assert.equal(batch.tasks[0].attempts, 1);
   assert.match(batch.tasks[0].error, /403/);
+});
+
+test("a timed-out worker is interrupted and not retried", async () => {
+  // A deadline used to reject the wait while the session kept running, so a
+  // retry could open a second session writing the same files. Retrying the same
+  // budget also just doubled the wall clock (900s became 1997s in a real run).
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-timeout-${Date.now()}.json`);
+  writeFileSync(cfgPath, JSON.stringify({ enabled: true, timeoutMs: 20, maxRetries: 1, retryDelayMs: 1 }));
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    const driver = makeFakeDriver({ runPrompt: () => new Promise(() => {}) });
+    const engine = createEngine({ driver, storage: memoryStorage() });
+
+    const batch = await engine.run({
+      task: "timeout",
+      plan: [{ role: "coder", title: "t", prompt: "slow", files: [] }],
+    });
+
+    assert.equal(batch.tasks[0].status, "failed");
+    assert.equal(batch.tasks[0].attempts, 1, "a deadline is not retried");
+    assert.match(batch.tasks[0].error, /timeout after 20ms/);
+    assert.equal(driver.calls.interrupt, 1, "the abandoned session was interrupted");
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
+});
+
+test("the planner is never offered a plan-agent role as a worker", async () => {
+  // The real run assigned "Analyze the live site" to architect, whose agent is
+  // plan mode and cannot write, so the file was never created.
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-plan-roles-${Date.now()}.json`);
+  writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      enabled: true,
+      maxRetries: 0,
+      roles: {
+        architect: { agent: "plan", model: "test/default" },
+        coder: { agent: "build", model: "test/default" },
+        reviewer: { agent: "general", model: "test/default" },
+      },
+    }),
+  );
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    let plannerPromptText = "";
+    const driver = makeFakeDriver({
+      generateText: ({ prompt }) => {
+        plannerPromptText = prompt;
+        return { text: '[{"role":"coder","title":"a","prompt":"do a","files":["a.txt"]}]' };
+      },
+      runPrompt: () => ({ text: "done" }),
+    });
+    const engine = createEngine({ driver, storage: memoryStorage() });
+
+    const batch = await engine.run({ task: "split me" });
+
+    assert.equal(batch.planSource, "planner");
+    assert.match(plannerPromptText, /"coder"/);
+    assert.doesNotMatch(plannerPromptText, /"architect"/);
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
+});
+
+test("the planner retries once when the model registry says the model is missing", async () => {
+  // Observed live: the service answered "404 Model not found" for a model it
+  // listed seconds later, and the batch silently fell back to one task.
+  const saved = process.env.AEGIS_SWARM_CONFIG;
+  const cfgPath = join(tmpdir(), `aegis-plan-retry-${Date.now()}.json`);
+  writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      enabled: true,
+      maxRetries: 0,
+      roles: {
+        architect: { agent: "plan", model: "test/default" },
+        coder: { agent: "build", model: "test/default" },
+        reviewer: { agent: "general", model: "test/default" },
+      },
+    }),
+  );
+  process.env.AEGIS_SWARM_CONFIG = cfgPath;
+
+  try {
+    let plannerCalls = 0;
+    const driver = makeFakeDriver({
+      generateText: () => {
+        plannerCalls++;
+        if (plannerCalls === 1) throw new Error("404: Model not found: test/default");
+        return { text: '[{"role":"coder","title":"a","prompt":"do a","files":["a.txt"]}]' };
+      },
+      runPrompt: () => ({ text: "done" }),
+    });
+    const engine = createEngine({ driver, storage: memoryStorage() });
+
+    const batch = await engine.run({ task: "split me" });
+
+    assert.equal(plannerCalls, 2);
+    assert.equal(batch.planSource, "planner");
+    assert.equal(batch.status, "succeeded");
+  } finally {
+    if (saved === undefined) delete process.env.AEGIS_SWARM_CONFIG;
+    else process.env.AEGIS_SWARM_CONFIG = saved;
+    rmSync(cfgPath, { force: true });
+  }
 });
 
 test("cancel interrupts live workers", async () => {

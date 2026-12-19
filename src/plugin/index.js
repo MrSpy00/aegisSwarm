@@ -126,6 +126,74 @@ function textResult(content, metadata) {
   return { content, metadata };
 }
 
+/**
+ * Turn engine events into one-line progress updates. The slash command sends
+ * them as synthetic messages (resume:false) so they appear in the transcript
+ * without starting a model turn; the tool sends them as tool-call metadata.
+ */
+function makeBatchProgress({ engine, notify }) {
+  const startedAt = Date.now();
+  let lastAt = 0;
+  let disposed = false;
+
+  const send = (text, label) => {
+    if (disposed) return;
+    lastAt = Date.now();
+    try {
+      Promise.resolve(notify(text, label)).catch(() => {});
+    } catch {
+      /* progress must never break the run */
+    }
+  };
+
+  const onEvent = (event) => {
+    if (disposed) return;
+    if (event.type === "batch" && event.phase === "start") {
+      send(`${event.batch.id}: started`, "aegisSwarm started");
+    } else if (event.type === "plan") {
+      if (event.conflicts) {
+        send(`blocked: ${event.conflicts} file conflict(s), nothing will run`, "aegisSwarm blocked");
+      } else {
+        send(`plan: ${event.tasks} tasks (${event.source})`, "aegisSwarm plan");
+      }
+    } else if (event.type === "start") {
+      send(`[${event.role}] ${event.title} — running`, `aegisSwarm: ${event.title}`);
+    } else if (event.type === "finish") {
+      const attempts = event.attempts > 1 ? `, ${event.attempts} attempts` : "";
+      send(
+        `[${event.role}] ${event.title} — ${event.status} in ${event.seconds}s${attempts}`,
+        `aegisSwarm: ${event.title} ${event.status}`,
+      );
+    } else if (event.type === "retry") {
+      send(
+        `[${event.role}] ${event.title} — retry ${event.attempt} in ${Math.round(event.delay / 1000)}s: ${event.error}`,
+        "aegisSwarm retry",
+      );
+    }
+  };
+
+  // A single long task would otherwise show nothing between start and finish.
+  const timer = setInterval(() => {
+    if (disposed || Date.now() - lastAt < 45_000) return;
+    const status = engine.status();
+    const elapsed = Math.round((Date.now() - startedAt) / 1000);
+    send(
+      `still running: ${status.limits.active} running, ${status.limits.queued} queued, ${elapsed}s`,
+      "aegisSwarm heartbeat",
+    );
+  }, 15_000);
+  timer.unref?.();
+
+  return {
+    note: send,
+    onEvent,
+    dispose() {
+      disposed = true;
+      clearInterval(timer);
+    },
+  };
+}
+
 export default Plugin.define({
   id: PLUGIN_ID,
 
@@ -176,19 +244,33 @@ export default Plugin.define({
           required: ["task"],
         },
         options: { codemode: true },
-        execute: async (input) => {
-          const batch = await engine.run({
-            task: input.task,
-            plan: input.plan,
-            roles: input.roles,
-            directory: input.directory,
+        execute: async (input, context) => {
+          const progress = makeBatchProgress({
+            engine,
+            notify: (text) => context.progress?.({ status: text }),
           });
-          return textResult(renderBatch(batch), {
-            batchID: batch.id,
-            status: batch.status,
-            succeeded: batch.tasks.filter((t) => t.status === "succeeded").length,
-            failed: batch.tasks.filter((t) => t.status === "failed").length,
-          });
+          const stop = engine.onChange(progress.onEvent);
+          // Stopping the tool call stops the swarm instead of leaving it running.
+          const onAbort = () => void engine.cancel().catch(() => {});
+          context.signal?.addEventListener("abort", onAbort, { once: true });
+          try {
+            const batch = await engine.run({
+              task: input.task,
+              plan: input.plan,
+              roles: input.roles,
+              directory: input.directory,
+            });
+            return textResult(renderBatch(batch), {
+              batchID: batch.id,
+              status: batch.status,
+              succeeded: batch.tasks.filter((t) => t.status === "succeeded").length,
+              failed: batch.tasks.filter((t) => t.status === "failed").length,
+            });
+          } finally {
+            stop();
+            progress.dispose();
+            context.signal?.removeEventListener("abort", onAbort);
+          }
         },
       });
 
@@ -261,25 +343,39 @@ export default Plugin.define({
     });
 
     await ctx.command.transform((commands) => {
-      commands.add({
-        name: "aegis",
-        description: "Run a task as a parallel aegisSwarm of role-specific agents",
-        execute: async ({ sessionID, prompt, delivery }) => {
-          const task = (prompt?.text ?? "").trim();
-          if (!task) {
-            await ctx.session.prompt({
-              sessionID,
-              delivery,
-              text: [
-                "Usage: `/aegis <task>`",
-                "",
-                "The planner splits the task into independent subtasks that run in parallel,",
-                "each in its own session with the role's model. Cancel with `aegisSwarm_cancel`.",
-              ].join("\n"),
-            });
-            return;
-          }
+      const run = async ({ sessionID, prompt, delivery }) => {
+        const task = (prompt?.text ?? "").trim();
+        if (!task) {
+          await ctx.session.prompt({
+            sessionID,
+            delivery,
+            text: [
+              "Usage: `/aegis <task>` (alias `/swarm <task>`)",
+              "",
+              "The planner splits the task into independent subtasks that run in parallel,",
+              "each in its own session with the role's model. Cancel with `aegisSwarm_cancel`.",
+            ].join("\n"),
+          });
+          return;
+        }
 
+        const progress = makeBatchProgress({
+          engine,
+          notify: (text, label) =>
+            ctx.session
+              .synthetic({
+                sessionID,
+                text: `[aegisSwarm] ${text}`,
+                description: label,
+                metadata: { aegisSwarm: true, kind: "progress" },
+                resume: false,
+              })
+              .catch(() => {}),
+        });
+        const stop = engine.onChange(progress.onEvent);
+        progress.note("starting: planning…", "aegisSwarm starting");
+
+        try {
           const batch = await engine.run({ task }).catch((error) => ({ error }));
           if (batch.error) {
             await ctx.session.prompt({
@@ -291,7 +387,21 @@ export default Plugin.define({
           }
 
           await ctx.session.prompt({ sessionID, delivery, text: renderBatch(batch) });
-        },
+        } finally {
+          stop();
+          progress.dispose();
+        }
+      };
+
+      commands.add({
+        name: "aegis",
+        description: "Run a task as a parallel aegisSwarm of role-specific agents",
+        execute: run,
+      });
+      commands.add({
+        name: "swarm",
+        description: "Alias for /aegis: run a parallel aegisSwarm",
+        execute: run,
       });
     });
 

@@ -147,6 +147,9 @@ export function delay(ms, signal) {
 export function isRetryable(error) {
   const text = String(error?.message ?? error ?? "").toLowerCase();
   if (!text) return false;
+  // A wall-clock deadline is a verdict on task size, not a transient fault;
+  // retrying the same budget only doubles the wait.
+  if (/^timeout after \d+ms\b/.test(text)) return false;
   if (/\b(timeout|timed out|etimedout|econnreset|econnrefused|epipe|socket hang up|network|fetch failed|aborted)\b/.test(text)) {
     return true;
   }
