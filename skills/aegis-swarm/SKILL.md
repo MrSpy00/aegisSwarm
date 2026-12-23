@@ -1,6 +1,8 @@
 ---
 name: aegis-swarm
 description: Use when a task should be split into independent parallel subtasks, when several specialist roles should work at once, or when the user invokes /aegis or asks for a swarm. Covers planning, file ownership, concurrency, retries, worktrees and reporting for the aegisSwarm plugin and MCP server.
+version: 0.1.0
+author: aegis
 ---
 
 # aegisSwarm

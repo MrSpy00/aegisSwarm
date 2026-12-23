@@ -1,0 +1,9 @@
+name = "aegis-swarm"
+version = "0.1.0"
+author = "aegis"
+description = "Parallel multi-agent orchestration for OpenCode and MCP clients: planner splits tasks, role-specific workers execute concurrently with isolated file ownership."
+category = "orchestration"
+enabled = true
+triggers = ["swarm", "aegis", "parallel", "multi-agent", "subtasks", "worktree", "orchestration"]
+composes_with = ["aegis-agent", "aegis-godskill", "aegis-workspace"]
+references = ["references/architecture.md", "references/troubleshooting.md"]
